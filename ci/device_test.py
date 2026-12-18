@@ -36,7 +36,9 @@ REMOTE_BUNDLE = "/data/lg-device-test.raucb"
 # image's lg-trial-deadline still guards its first boot.
 INSTALL_SH = r"""
 B=${LG_BUNDLE:-%s}
-rauc install "$B"; rc=$?; rm -f "$B"
+# --mount: images before the mountprefix fix default to /mnt/rauc on the
+# read-only root, where RAUC cannot create its mount points
+rauc --mount=/run/rauc install "$B"; rc=$?; rm -f "$B"
 [ $rc = 0 ] || exit $rc
 case $(sed -n 's/.*rauc\.slot=\([^ ]*\).*/\1/p' "${LG_ROOT:-}/proc/cmdline") in
   A) t=B ;; B) t=A ;; *) exit 0 ;;

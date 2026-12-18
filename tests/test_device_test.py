@@ -184,7 +184,7 @@ class InstallScript(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "bin").mkdir()
-            (root / "bin/rauc").write_text(f"#!/bin/sh\nexit {rauc_rc}\n")
+            (root / "bin/rauc").write_text(f"#!/bin/sh\necho \"$*\" > {root}/rauc-args\nexit {rauc_rc}\n")
             (root / "bin/rauc").chmod(0o755)
             (root / "proc").mkdir()
             (root / "proc/cmdline").write_text(f"root=/dev/mmcblk0p2 rauc.slot={booted} panic=5\n")
@@ -194,11 +194,16 @@ class InstallScript(unittest.TestCase):
                                env={"PATH": f"{root}/bin:/usr/bin:/bin", "LG_ROOT": str(root),
                                     "LG_BUNDLE": str(bundle)})
             marker = root / "data/var/lib/lg/trial"
+            self.rauc_args = (root / "rauc-args").read_text().split()
             return r.returncode, (marker.read_text().strip() if marker.exists() else None), bundle.exists()
 
     def test_install_marks_other_slot_on_trial(self):
         self.assertEqual(self.run_install("A"), (0, "B", False))
         self.assertEqual(self.run_install("B"), (0, "A", False))
+
+    def test_install_mounts_under_run(self):
+        self.run_install("A")
+        self.assertEqual(self.rauc_args[:2], ["--mount=/run/rauc", "install"])
 
     def test_failed_install_leaves_no_marker(self):
         self.assertEqual(self.run_install("A", rauc_rc=1), (1, None, False))
