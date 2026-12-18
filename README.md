@@ -4,6 +4,8 @@ Minimal, read-only Buildroot image that turns a Raspberry Pi 2B into a labgrid
 exporter for one FPGA DUT: labgrid 26.0.1 exporter, ser2net, openFPGALoader
 (fleet pin 39bb588 + XC7Z035, with the XVC server), usbsdmux, RAUC A/B updates.
 
+Docs: https://tfcollinsinc.github.io/rpi2-labgrid-exporter/
+
 - `docs/requirements.md`: what our places need from an exporter, JTAG on armv7
 - `docs/design.md`: build-system choice, layout, boot, enrollment, updates
 - `br2-external/`: Buildroot external tree (`rpi2_lg_exporter_defconfig`)

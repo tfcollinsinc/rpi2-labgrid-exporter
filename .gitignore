@@ -3,3 +3,4 @@
 *.pem
 rauc-keys/
 local.mk
+/site/

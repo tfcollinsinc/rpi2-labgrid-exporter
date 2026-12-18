@@ -1,0 +1,54 @@
+site_name: RPi 2B labgrid exporter OS
+site_description: Minimal read-only Buildroot OS that turns a Raspberry Pi 2B into a labgrid exporter for one FPGA DUT
+site_url: https://tfcollinsinc.github.io/rpi2-labgrid-exporter/
+repo_url: https://github.com/tfcollinsinc/rpi2-labgrid-exporter
+repo_name: tfcollinsinc/rpi2-labgrid-exporter
+edit_uri: edit/main/docs/
+copyright: Apache-2.0
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Requirements: requirements.md
+  - Design: design.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+
+validation:
+  links:
+    not_found: warn
+    absolute_links: warn
+    unrecognized_links: warn

@@ -1,0 +1,97 @@
+# Getting started
+
+## Build
+
+The build uses Buildroot 2025.02.9 LTS out of tree and needs about 10 GB of disk.
+Install the usual Buildroot host packages first (`build-essential`, `bc`, `cpio`,
+`file`, `rsync`, `unzip`, `wget`, `python3`, `openssl`).
+
+```sh
+git clone https://github.com/tfcollinsinc/rpi2-labgrid-exporter
+cd rpi2-labgrid-exporter
+make                 # clones buildroot, applies the defconfig, builds
+make sizes
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WORK` | `.cache/` | where buildroot, downloads and `output/` go (also settable in an untracked `local.mk`) |
+| `JOBS` | `12` | parallel jobs |
+| `LG_AUTHORIZED_KEYS` | none | public key file installed as root's authorized keys. Without it, only keys from the seed work |
+| `LG_RAUC_KEY_DIR` | none | directory with `cert.pem`/`key.pem` for bundle signing. Without it, a throwaway development key is generated |
+| `LG_IMAGE_VERSION` | `git describe` | version stamped into `/etc/os-release` and the bundle name |
+
+```sh
+LG_AUTHORIZED_KEYS=~/.ssh/fleet.pub LG_RAUC_KEY_DIR=/secure/rauc make
+```
+
+Outputs, in `$WORK/output/images/`:
+
+- `sdcard.img` and `sdcard.img.xz`: the full card image
+- `rpi2-lg-<version>.raucb`: the signed update bundle for the A/B slots
+
+### Prebuilt images from CI
+
+Every push to `main` runs the
+[Build image](https://github.com/tfcollinsinc/rpi2-labgrid-exporter/actions/workflows/build.yml)
+workflow, which uploads `sdcard.img.xz` and the bundle as an artifact.
+
+!!! note
+    CI artifacts are signed with a throwaway development key. They are for testing
+    only, and bundles from one CI run won't install on an image from another run.
+
+## Prepare a seed
+
+Each Pi gets its configuration from a seed folder. Start from
+[`examples/seed-example/`](https://github.com/tfcollinsinc/rpi2-labgrid-exporter/tree/main/examples/seed-example):
+
+| File | Required | Contents |
+|---|---|---|
+| `site.env` | yes | site settings (see below) |
+| `<board>.yaml` | no | labgrid exporter config. Each one starts `labgrid-exporter@<board>` |
+| `<board>.env` | no | per-board overrides for that exporter instance |
+| `*.rules` | no | udev rules for stable `/dev/lg/*` names |
+| `*.network` | no | systemd-networkd config, for example a USB NIC facing the DUT |
+| `authorized_keys` | no | extra ssh keys for root |
+| `xvc.env` | no | `OFL_CABLE` / `XVC_PORT` for the XVC server |
+
+`site.env` keys:
+
+| Key | Meaning |
+|---|---|
+| `LG_COORDINATOR` | coordinator `host:port` |
+| `LG_HOSTNAME` | hostname. Default: `rpi-lg-<last 3 MAC bytes>` |
+| `LG_EXPORTER_NAME` | exporter name. Default: `dut-<board>` |
+| `LG_EXPORTER_ADDRESS` | address advertised to clients. Default: the IPv4 address of the default route |
+| `LG_DEPLOY_API`, `LG_DEPLOY_TOKEN` | web UI deployments API for enrollment events (optional) |
+| `LG_UPDATE_URL`, `LG_UPDATE_CHANNEL` | update server and channel (`<url>/<channel>.json`); empty turns updates off |
+| `LOKI_HOST`, `LOKI_PORT` | Loki endpoint for journal shipping; empty turns it off |
+
+!!! tip
+    Point new Pis at a **test** coordinator until they have been checked out.
+
+## Flash and boot
+
+```sh
+scripts/provision-card.sh sdcard.img.xz /dev/sdX path/to/seed
+```
+
+The script writes the image, copies the seed to `lg-seed/` on the FAT partition and
+asks for confirmation before overwriting the card. You can also copy the folder onto
+the boot partition by hand from any PC.
+
+On first boot:
+
+1. **Grow `/data`:** `lg-growdata` expands `/data` to fill the card.
+2. **Import the seed:** `lg-site` copies the seed into `/data/etc/labgrid`, deletes
+   it from the FAT partition, then sets the hostname, the ssh host key and the udev
+   and network config.
+3. **Start exporters:** one `labgrid-exporter@<board>` starts for each `<board>.yaml`
+   and registers with `LG_COORDINATOR`.
+4. **Enroll:** `lg-enroll` reports `first_boot` and `exporter_ready` to
+   `LG_DEPLOY_API`, if it is set.
+5. **Confirm the slot:** `lg-mark-good` marks the slot good once the network and
+   sshd are healthy.
+
+Changes later go to `/data/etc/labgrid/` (or come from the adi-lg agent). A
+reboot, or a restart of the matching unit, applies them.
