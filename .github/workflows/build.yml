@@ -17,7 +17,19 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'  # same as the image
+      - run: pip install 'jinja2==3.1.6' 'pyyaml==6.0.2'
+      - name: Web UI tests
+        run: python -m unittest discover -s tests -v
+
   build:
+    needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:

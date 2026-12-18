@@ -1,0 +1,11 @@
+[Unit]
+Description=lg-webui management page
+Requires=lg-webui.socket
+After=lg-webui.socket lg-site.service
+
+[Service]
+# root: it runs systemctl/rauc and writes /data/etc/labgrid and /var/lib/labgrid.
+ExecStart=/usr/libexec/lg/lg-webui
+Restart=on-failure
+Nice=10
+MemoryMax=96M

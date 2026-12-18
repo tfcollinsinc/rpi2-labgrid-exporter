@@ -9,6 +9,7 @@ Docs: https://tfcollinsinc.github.io/rpi2-labgrid-exporter/
 - `docs/requirements.md`: what our places need from an exporter, JTAG on armv7
 - `docs/design.md`: build-system choice, layout, boot, enrollment, updates
 - `br2-external/`: Buildroot external tree (`rpi2_lg_exporter_defconfig`)
+- `.../usr/libexec/lg/lg-webui`: small management page on port 80 (status, logs, config, update, reboot)
 - `scripts/provision-card.sh`: flash + per-Pi seed
 - `examples/seed-example/`: placeholder seed (not a live config)
 

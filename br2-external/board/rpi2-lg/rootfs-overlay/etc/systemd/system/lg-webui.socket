@@ -1,0 +1,13 @@
+# Management web UI on port 80. Socket-activated: the Python server only
+# starts on the first request, so it adds nothing to boot time or idle RAM
+# until someone opens the page. Touch /etc/labgrid/webui.disabled to turn it off.
+[Unit]
+Description=lg-webui management page socket
+ConditionPathExists=!/etc/labgrid/webui.disabled
+After=lg-site.service
+
+[Socket]
+ListenStream=80
+
+[Install]
+WantedBy=sockets.target

@@ -82,6 +82,9 @@ Measure on hardware with `systemd-analyze` plus a coordinator timestamp.
   does not wait, because the coordinator's gRPC link is plaintext.
 - **Logging:** volatile journald plus fluent-bit (systemd input → Loki), enabled only when
   `LOKI_HOST` is set. The serial getty on ttyAMA0 is kept for bench debugging.
+- **Web UI (`lg-webui`):** a socket-activated page on port 80 for status, logs, config
+  edits and actions (restart, update, reboot). It is stdlib Python plus jinja2/pyyaml,
+  which labgrid already pulls in. See [Web UI](webui.md).
 - **Exporter-side helpers:**
   - openFPGALoader (fleet pin plus XVC server);
   - usbsdmux;

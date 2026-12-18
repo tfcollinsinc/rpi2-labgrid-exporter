@@ -1,0 +1,638 @@
+#!/usr/bin/python3
+"""lg-webui: a small management page for one RPi labgrid exporter.
+
+Anyone on the LAN can see status, logs and the non-secret config. Editing
+config and the actions (restart, update, install, reboot) need HTTP Basic
+auth with LG_WEBUI_PASSWORD from /etc/labgrid/site.env; with no password set
+the page is read-only. State-changing requests are POST only and need both a
+per-process CSRF token and a same-origin (or absent) Origin/Referer.
+
+Started by lg-webui.socket (port 80) on first connection, so it costs nothing
+at boot. Standard library + jinja2 + pyyaml only (both already in the image
+for labgrid); it does not import labgrid.
+
+Development: LG_WEBUI_FAKE=1 LG_WEBUI_ROOT=<dir> LG_WEBUI_LISTEN=127.0.0.1:8080
+runs it on a PC with canned command output and files under <dir>.
+"""
+import base64
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import jinja2
+import yaml
+
+ROOT = os.environ.get("LG_WEBUI_ROOT", "").rstrip("/")
+FAKE = os.environ.get("LG_WEBUI_FAKE") == "1"
+ETC = ROOT + "/etc/labgrid"          # -> /data/etc/labgrid
+VARLIB = ROOT + "/var/lib/labgrid"   # -> /data/var/lib/labgrid (live exporter configs)
+CSRF = secrets.token_urlsafe(24)
+MAX_BODY = 256 * 1024
+
+NAME_RE = re.compile(r"^([a-z0-9][a-z0-9_-]{0,31})\.(yaml|env|rules|network)$")
+UNIT_RE = re.compile(r"^[A-Za-z0-9@._-]{1,64}$")
+ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+SECRET_RE = re.compile(r"TOKEN|PASSWORD|SECRET|KEY", re.I)
+URL_RE = re.compile(r"^https?://[^\s'\"<>]+$")
+
+SERVICES = [
+    "sshd.service", "systemd-networkd.service", "systemd-timesyncd.service",
+    "lg-site.service", "lg-enroll.service", "lg-mark-good.service",
+    "lg-update.timer", "lg-update.service", "lg-webui-install.service",
+    "rauc.service", "fluent-bit.service",
+]
+FAKE_ACTIONS = []  # commands "run" in fake mode, for tests
+
+
+# ---------------------------------------------------------------- helpers
+
+def run(cmd, timeout=10):
+    if FAKE:
+        return _fake(cmd)
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def run_bg(cmd):
+    """Fire-and-forget for actions; their outcome shows up in unit state and logs."""
+    if FAKE:
+        FAKE_ACTIONS.append(cmd)
+        return
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def read(path, default=""):
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return default
+
+
+def read_env(path):
+    env = {}
+    for line in read(path).splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip().strip("'\"")
+    return env
+
+
+def redact_env(text):
+    out = []
+    for line in text.splitlines():
+        k, sep, v = line.partition("=")
+        if sep and not line.lstrip().startswith("#") and SECRET_RE.search(k) and v.strip():
+            line = f"{k}=********"
+        out.append(line)
+    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
+
+
+def resolve(name):
+    """Map an editable file name to its path, or None if it is not editable."""
+    m = NAME_RE.match(name or "")
+    if not m:
+        return None
+    return f"{VARLIB if m.group(2) == 'yaml' else ETC}/{name}"
+
+
+def site():
+    return read_env(ETC + "/site.env")
+
+
+def hostname():
+    return "rpi-lg-example" if FAKE else socket.gethostname()
+
+
+# ---------------------------------------------------------------- status
+
+def boards():
+    try:
+        names = os.listdir(VARLIB)
+    except OSError:
+        return []
+    return sorted(n[:-5] for n in names if n.endswith(".yaml") and NAME_RE.match(n))
+
+
+def unit_states(units):
+    out = run(["systemctl", "show", "--property=Id,ActiveState,SubState,Result,"
+               "ActiveEnterTimestamp,NRestarts", "--", *units])
+    states = {}
+    for block in out.strip().split("\n\n"):
+        d = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if d.get("Id"):
+            states[d["Id"]] = d
+    return [states.get(u, {"Id": u, "ActiveState": "unknown"}) for u in units]
+
+
+def rauc_status():
+    try:
+        d = json.loads(run(["rauc", "status", "--output-format=json"]) or "null")
+    except ValueError:
+        d = None
+    if not isinstance(d, dict):
+        return None
+    slots = []
+    for entry in d.get("slots", []):
+        for name, info in entry.items():
+            bundle = ((info.get("slot_status") or {}).get("bundle") or {})
+            slots.append({"name": name, "bootname": info.get("bootname"),
+                          "device": info.get("device"), "state": info.get("state"),
+                          "boot_status": info.get("boot_status"),
+                          "version": bundle.get("version")})
+    return {"booted": d.get("booted"), "primary": d.get("boot_primary"), "slots": slots}
+
+
+def addresses():
+    out = []
+    for line in run(["ip", "-4", "-o", "addr", "show", "scope", "global"]).splitlines():
+        f = line.split()
+        if len(f) > 3:
+            out.append(f"{f[3]} ({f[1]})")
+    return out
+
+
+def sysinfo():
+    osr = read_env(ROOT + "/etc/os-release") or read_env(ROOT + "/usr/lib/os-release")
+    up = float((read("/proc/uptime", "0").split() or ["0"])[0])
+    mem = {k: int(v.split()[0]) for k, v in
+           (line.split(":", 1) for line in read("/proc/meminfo").splitlines() if ":" in line)}
+    temp = read(ROOT + "/sys/class/thermal/thermal_zone0/temp").strip()
+    try:
+        st = os.statvfs(ROOT + "/data" if os.path.isdir(ROOT + "/data") else "/")
+        disk = {"used_mb": (st.f_blocks - st.f_bfree) * st.f_frsize // 2**20,
+                "total_mb": st.f_blocks * st.f_frsize // 2**20}
+    except OSError:
+        disk = None
+    info = {
+        "hostname": hostname(),
+        "version": osr.get("IMAGE_VERSION") or osr.get("VERSION_ID") or "unknown",
+        "os": osr.get("PRETTY_NAME", ""),
+        "uptime": "%dd %02dh %02dm" % (up // 86400, up % 86400 // 3600, up % 3600 // 60),
+        "load": " ".join(read("/proc/loadavg").split()[:3]),
+        "mem_used_mb": (mem.get("MemTotal", 0) - mem.get("MemAvailable", 0)) // 1024,
+        "mem_total_mb": mem.get("MemTotal", 0) // 1024,
+        "temp_c": round(int(temp) / 1000, 1) if temp.isdigit() else None,
+        "disk": disk,
+        "time_synced": run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"]).strip() == "yes",
+        "addresses": addresses(),
+        "mac": read(ROOT + "/sys/class/net/eth0/address").strip(),
+    }
+    if FAKE:  # Pi-like numbers instead of the development PC's
+        info.update(uptime="0d 03h 12m", load="0.08 0.11 0.09", mem_used_mb=118,
+                    mem_total_mb=944, temp_c=47.2, disk={"used_mb": 41, "total_mb": 14520},
+                    mac="b8:27:eb:12:34:56")
+    return info
+
+
+def usb_devices():
+    base = ROOT + "/sys/bus/usb/devices"
+    devs = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        names = []
+    for n in names:
+        p = f"{base}/{n}"
+        if n.startswith("usb") or ":" in n or not os.path.exists(p + "/idVendor"):
+            continue
+        devs.append({"port": n, **{k: read(f"{p}/{k}").strip() for k in
+                     ("idVendor", "idProduct", "manufacturer", "product", "serial",
+                      "busnum", "devnum")}})
+    return devs
+
+
+def device_links():
+    links = []
+    for d in ("/dev/serial/by-id", "/dev/lg"):
+        try:
+            names = sorted(os.listdir(ROOT + d))
+        except OSError:
+            continue
+        for n in names:
+            target = os.path.realpath(f"{ROOT}{d}/{n}")
+            links.append({"link": f"{d}/{n}", "target": target[len(ROOT):] if ROOT else target})
+    return links
+
+
+def config_files():
+    files = []
+    for d, exts in ((VARLIB, (".yaml",)), (ETC, (".env", ".rules", ".network"))):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        files += [n for n in names if n.endswith(exts) and NAME_RE.match(n)]
+    return files
+
+
+def status():
+    s = site()
+    b = boards()
+    return {
+        "system": sysinfo(),
+        "coordinator": s.get("LG_COORDINATOR", ""),
+        "update_url": s.get("LG_UPDATE_URL", ""),
+        "rauc": rauc_status(),
+        "exporters": [dict(board=x, name=read_env(f"{ETC}/{x}.env").get(
+                           "LG_EXPORTER_NAME") or s.get("LG_EXPORTER_NAME") or f"dut-{x}", **u)
+                      for x, u in zip(b, unit_states([f"labgrid-exporter@{x}.service" for x in b]))],
+        "services": unit_states(SERVICES),
+        "usb": usb_devices(),
+        "links": device_links(),
+    }
+
+
+def journal(unit):
+    allowed = set(SERVICES) | {f"labgrid-exporter@{b}.service" for b in boards()}
+    if unit == "boot":
+        return run(["journalctl", "-b", "-n", "300", "--no-pager", "-o", "short-iso"])
+    if unit not in allowed or not UNIT_RE.match(unit):
+        return None
+    return run(["journalctl", "-u", unit, "-n", "300", "--no-pager", "-o", "short-iso"])
+
+
+# ---------------------------------------------------------------- changes
+
+def save(name, text, apply):
+    """Validate and atomically write an editable file (keeping .prev); optionally apply it."""
+    path = resolve(name)
+    base, ext = name.rsplit(".", 1)
+    text = text.replace("\r\n", "\n")
+    if text and not text.endswith("\n"):
+        text += "\n"
+    if ext == "yaml":
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise ValueError(f"YAML error: {e}")
+        if not isinstance(data, dict) or not data:
+            raise ValueError("An exporter config must be a mapping of resource groups.")
+    elif ext == "env":
+        for i, line in enumerate(text.splitlines(), 1):
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            k, sep, _ = s.partition("=")
+            if not sep or not ENV_KEY_RE.match(k.strip()):
+                raise ValueError(f"Line {i}: expected KEY=VALUE")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        shutil.copy2(path, path + ".prev")
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write(text)
+    os.chmod(tmp, 0o600 if ext == "env" else 0o644)
+    os.replace(tmp, path)
+    if not apply:
+        return "Saved."
+    if ext == "yaml" or (ext == "env" and base not in ("site", "xvc")):
+        run_bg(["systemctl", "restart", "--no-block", f"labgrid-exporter@{base}.service"])
+        return f"Saved; restarting labgrid-exporter@{base}."
+    if name == "site.env":
+        run_bg(["sh", "-c", "systemctl restart lg-site.service && "
+                "systemctl restart --no-block labgrid-exporter.target"])
+        return "Saved; re-applying site settings and restarting all exporters."
+    if ext in ("rules", "network"):
+        cmd = "systemctl restart lg-site.service"
+        if ext == "network":
+            cmd += " && networkctl reload"
+        run_bg(["sh", "-c", cmd])
+        return "Saved; re-applying udev and network settings."
+    return "Saved."
+
+
+def action(form):
+    a = form.get("action", "")
+    if a == "restart":
+        b = form.get("board", "")
+        if b not in boards():
+            raise ValueError("unknown board")
+        run_bg(["systemctl", "restart", "--no-block", f"labgrid-exporter@{b}.service"])
+        return f"Restarting labgrid-exporter@{b}."
+    if a == "update":
+        run_bg(["systemctl", "start", "--no-block", "lg-update.service"])
+        return "Update check started; see the lg-update.service log."
+    if a == "install":
+        url = form.get("url", "").strip()
+        if not URL_RE.match(url):
+            raise ValueError("Enter an http(s) URL to a .raucb bundle.")
+        run_bg(["systemd-run", "--unit=lg-webui-install", "--collect", "--",
+                "rauc", "install", url])
+        return "Installing into the inactive slot; reboot when the lg-webui-install log says it succeeded."
+    if a == "reboot":
+        threading.Timer(1.0, run_bg, [["systemctl", "reboot"]]).start()
+        return "Rebooting."
+    raise ValueError("unknown action")
+
+
+# ---------------------------------------------------------------- HTTP
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "lg-webui"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):
+        if self.command == "POST":
+            sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
+
+    # auth / request checks
+    def authed(self):
+        pw = site().get("LG_WEBUI_PASSWORD", "")
+        h = self.headers.get("Authorization", "")
+        if not pw or not h.startswith("Basic "):
+            return False
+        try:
+            given = base64.b64decode(h[6:], validate=True).decode().partition(":")[2]
+        except (ValueError, UnicodeDecodeError):
+            return False
+        return hmac.compare_digest(given.encode(), pw.encode())
+
+    def same_origin(self):
+        o = self.headers.get("Origin") or self.headers.get("Referer")
+        return not o or urllib.parse.urlsplit(o).netloc == self.headers.get("Host", "")
+
+    def form(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY:
+            raise ValueError("request too large")
+        q = urllib.parse.parse_qs(self.rfile.read(n).decode("utf-8", "replace"),
+                                  keep_blank_values=True)
+        return {k: v[0] for k, v in q.items()}
+
+    # responses
+    def send(self, code, body, ctype="text/html; charset=utf-8", headers=()):
+        data = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'")
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def page(self, tpl, code=200, **kw):
+        kw.update(authed=self.authed(), has_pw=bool(site().get("LG_WEBUI_PASSWORD")),
+                  csrf=CSRF, host=hostname())
+        self.send(code, TPL.get_template(tpl).render(**kw))
+
+    def redirect(self, msg):
+        self.send(303, "", headers=[("Location", "/?" + urllib.parse.urlencode({"msg": msg}))])
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        try:
+            u = urllib.parse.urlsplit(self.path)
+            q = dict(urllib.parse.parse_qsl(u.query))
+            if u.path == "/":
+                unit = q.get("log")
+                self.page("index.html", st=status(), msg=q.get("msg"), files=config_files(),
+                          log_unit=unit, log=journal(unit) if unit else None)
+            elif u.path == "/api/status":
+                self.send(200, json.dumps(status(), indent=1), "application/json")
+            elif u.path == "/login":
+                if self.authed():
+                    self.send(303, "", headers=[("Location", "/")])
+                elif not site().get("LG_WEBUI_PASSWORD"):
+                    self.page("msg.html", 403, msg="No LG_WEBUI_PASSWORD is set in site.env, "
+                              "so this page is read-only.")
+                else:
+                    self.send(401, "Login required", "text/plain",
+                              [("WWW-Authenticate", 'Basic realm="lg-webui", charset="UTF-8"')])
+            elif u.path.startswith("/edit/"):
+                self.get_edit(u.path[6:])
+            elif u.path == "/new":
+                n = q.get("n", "").strip()
+                if resolve(n) and self.authed():
+                    self.send(303, "", headers=[("Location", "/edit/" + n)])
+                else:
+                    self.page("msg.html", 400, msg="File names look like board.yaml, board.env, "
+                              "name.rules or name.network (lower case, digits, - and _).")
+            else:
+                self.page("msg.html", 404, msg="Not found.")
+        except BrokenPipeError:
+            pass
+        except Exception as e:  # keep serving; show what broke
+            self.page("msg.html", 500, msg=f"Internal error: {e!r}")
+
+    def get_edit(self, name):
+        path = resolve(name)
+        if not path:
+            return self.page("msg.html", 404, msg="Not an editable file.")
+        exists = os.path.exists(path)
+        text = read(path)
+        if not self.authed():
+            if not exists:
+                return self.page("msg.html", 404, msg="No such file.")
+            if name.endswith(".env"):
+                text = redact_env(text)
+        self.page("edit.html", name=name, path=path[len(ROOT):] if ROOT else path,
+                  text=text, exists=exists, error=None)
+
+    def do_POST(self):
+        try:
+            if not self.authed():
+                return self.send(401, "Login required", "text/plain",
+                                 [("WWW-Authenticate", 'Basic realm="lg-webui", charset="UTF-8"')])
+            f = self.form()
+            if not self.same_origin() or not hmac.compare_digest(f.get("csrf", ""), CSRF):
+                return self.page("msg.html", 403, msg="Rejected: stale or cross-site form. Reload and retry.")
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/action":
+                try:
+                    self.redirect(action(f))
+                except ValueError as e:
+                    self.page("msg.html", 400, msg=str(e))
+            elif path.startswith("/edit/") and resolve(path[6:]):
+                name = path[6:]
+                try:
+                    self.redirect(save(name, f.get("text", ""), f.get("apply") == "1"))
+                except ValueError as e:
+                    self.page("edit.html", 400, name=name, path=resolve(name)[len(ROOT):] if ROOT
+                              else resolve(name), text=f.get("text", ""), exists=True, error=str(e))
+            else:
+                self.page("msg.html", 404, msg="Not found.")
+        except BrokenPipeError:
+            pass
+        except Exception as e:
+            self.page("msg.html", 500, msg=f"Internal error: {e!r}")
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+
+def make_server():
+    if os.environ.get("LISTEN_PID") == str(os.getpid()) and int(os.environ.get("LISTEN_FDS", "0")) >= 1:
+        srv = Server(("", 0), Handler, bind_and_activate=False)
+        srv.socket.close()
+        srv.socket = socket.socket(fileno=3)  # from lg-webui.socket
+        return srv
+    host, _, port = os.environ.get("LG_WEBUI_LISTEN", "0.0.0.0:80").rpartition(":")
+    return Server((host or "0.0.0.0", int(port)), Handler)
+
+
+# ---------------------------------------------------------------- templates
+
+TEMPLATES = {
+"base.html": """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ host }} · lg-webui</title><style>
+:root{color-scheme:light dark;--fg:#1d2128;--mut:#5f6773;--bg:#f6f7f9;--card:#fff;--line:#dde1e6;--acc:#3557c5;--ok:#1d7a3a;--bad:#b3261e;--warn:#9a6700}
+@media(prefers-color-scheme:dark){:root{--fg:#e3e6ea;--mut:#9aa3ad;--bg:#15181c;--card:#1d2126;--line:#30363d;--acc:#8ea8ff;--ok:#5cc97c;--bad:#ff8a80;--warn:#e3b341}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;color:var(--fg);background:var(--bg)}
+header{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:baseline;padding:.8rem 1.2rem;border-bottom:1px solid var(--line);background:var(--card)}
+header h1{font-size:1.15rem;margin:0}.sp{flex:1}.nw{white-space:nowrap}a{color:var(--acc)}
+main{max-width:1100px;margin:0 auto;padding:1rem;display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(330px,1fr))}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.8rem 1rem;min-width:0}
+section.wide{grid-column:1/-1}h2{font-size:.95rem;margin:.1rem 0 .6rem}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.3rem .5rem .3rem 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600;font-size:.8rem}tr:last-child td{border-bottom:0}.scroll{overflow-x:auto}
+code,pre,textarea{font:12.5px/1.4 ui-monospace,monospace}pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:.6rem;overflow:auto;max-height:32rem;margin:0}
+textarea{width:100%;min-height:24rem;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:.6rem}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.mut{color:var(--mut)}
+.msg{grid-column:1/-1;border-left:4px solid var(--acc)}.err{border-left-color:var(--bad)}
+form.inline{display:inline}button{font:inherit;padding:.2rem .7rem;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer}
+button.danger{border-color:var(--bad);color:var(--bad)}input[type=text],input[type=url]{font:inherit;padding:.25rem .4rem;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--fg);min-width:0}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.4rem 0}dl{display:grid;grid-template-columns:max-content 1fr;gap:.2rem .9rem;margin:0}dt{color:var(--mut)}dd{margin:0;overflow-wrap:anywhere}
+</style></head><body>
+<header><h1><a href="/" style="color:inherit;text-decoration:none">{{ host }}</a></h1>
+<span class="mut">labgrid exporter</span><span class="sp"></span>
+{% if authed %}<span class="ok">logged in</span>{% elif has_pw %}<a href="/login">Log in</a>{% else %}<span class="mut" title="Set LG_WEBUI_PASSWORD in site.env to enable changes">read-only</span>{% endif %}
+</header><main>{% block body %}{% endblock %}</main></body></html>""",
+
+"msg.html": """{% extends "base.html" %}{% block body %}<section class="msg wide">{{ msg }}
+<p><a href="/">Back</a></p></section>{% endblock %}""",
+
+"index.html": """{% extends "base.html" %}{% macro state(u) -%}
+{%- set a = u.ActiveState -%}<span class="{{ 'ok' if a == 'active' else 'bad' if a in ('failed','unknown') else 'mut' }}" title="{{ a }}/{{ u.SubState }}">{{ u.SubState if a == 'active' and u.SubState else a }}</span>
+{%- endmacro %}{% block body %}{% set s = st.system %}
+{% if msg %}<section class="msg">{{ msg }}</section>{% endif %}
+<section><h2>System</h2><dl>
+<dt>Image</dt><dd><code>{{ s.version }}</code>{% if st.rauc %}, slot {{ st.rauc.booted }}{% endif %}</dd>
+<dt>Address</dt><dd>{{ s.addresses|join(', ') or '—' }}</dd><dt>MAC</dt><dd>{{ s.mac or '—' }}</dd>
+<dt>Coordinator</dt><dd>{{ st.coordinator or '—' }}</dd>
+<dt>Uptime</dt><dd>{{ s.uptime }} · load {{ s.load }}</dd>
+<dt>Memory</dt><dd>{{ s.mem_used_mb }} / {{ s.mem_total_mb }} MB</dd>
+<dt>/data</dt><dd>{% if s.disk %}{{ s.disk.used_mb }} / {{ s.disk.total_mb }} MB{% else %}—{% endif %}</dd>
+<dt>CPU temp</dt><dd>{{ s.temp_c ~ ' °C' if s.temp_c is not none else '—' }}</dd>
+<dt>Time</dt><dd>{% if s.time_synced %}<span class="ok">synchronized</span>{% else %}<span class="warn">not synchronized</span>{% endif %}</dd>
+</dl></section>
+
+<section class="wide"><h2>Exporters</h2>{% if st.exporters %}<div class="scroll"><table>
+<tr><th>Board</th><th>Exporter</th><th>State</th><th>Restarts</th><th></th></tr>
+{% for e in st.exporters %}<tr><td><a href="/edit/{{ e.board }}.yaml">{{ e.board }}</a></td><td>{{ e.name }}</td>
+<td>{{ state(e) }}</td><td>{{ e.NRestarts or 0 }}</td>
+<td class="nw"><a href="/?log=labgrid-exporter@{{ e.board }}.service#log">log</a>
+{% if authed %}<form class="inline" method="post" action="/action"><input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="action" value="restart"><input type="hidden" name="board" value="{{ e.board }}"><button>restart</button></form>{% endif %}</td></tr>
+{% endfor %}</table></div>{% else %}<p class="mut">No exporter configs in /var/lib/labgrid.{% if authed %} Create one under Config files.{% endif %}</p>{% endif %}
+</section>
+
+<section><h2>Updates (RAUC)</h2>{% if st.rauc %}<div class="scroll"><table>
+<tr><th>Slot</th><th>State</th><th>Boot</th><th>Bundle</th></tr>
+{% for x in st.rauc.slots %}<tr><td title="{{ x.name }} {{ x.device }}">{{ x.bootname or x.name }}{% if x.name == st.rauc.primary %} <span class="mut">(primary)</span>{% endif %}</td>
+<td>{{ x.state }}</td>
+<td class="{{ 'ok' if x.boot_status == 'good' else 'bad' if x.boot_status == 'bad' else 'mut' }}">{{ x.boot_status or '—' }}</td><td>{{ x.version or '—' }}</td></tr>
+{% endfor %}</table></div>{% else %}<p class="mut">rauc status unavailable.</p>{% endif %}
+{% if authed %}
+<div class="row">{% if st.update_url %}<form class="inline" method="post" action="/action"><input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="action" value="update"><button>Check for update now</button></form>{% else %}<span class="mut">LG_UPDATE_URL not set.</span>{% endif %}</div>
+<form class="row" method="post" action="/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="install">
+<input type="url" name="url" placeholder="https://…/rpi2-lg-….raucb" style="flex:1" required><button>Install bundle</button></form>
+<form class="row" method="post" action="/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reboot">
+<label><input type="checkbox" required> nothing is using this exporter</label><button class="danger">Reboot</button></form>
+{% endif %}</section>
+
+<section><h2>Services</h2><div class="scroll"><table><tr><th>Unit</th><th>State</th><th></th></tr>
+{% for u in st.services %}<tr><td>{{ u.Id }}</td><td>{{ state(u) }}</td><td><a href="/?log={{ u.Id }}#log">log</a></td></tr>{% endfor %}
+<tr><td>whole boot</td><td></td><td><a href="/?log=boot#log">log</a></td></tr>
+</table></div></section>
+
+<section class="wide"><h2>USB devices</h2><div class="scroll"><table>
+<tr><th>Port</th><th>ID</th><th>Manufacturer</th><th>Product</th><th>Serial</th><th>Bus:Dev</th></tr>
+{% for d in st.usb %}<tr><td>{{ d.port }}</td><td><code>{{ d.idVendor }}:{{ d.idProduct }}</code></td><td>{{ d.manufacturer }}</td>
+<td>{{ d.product }}</td><td><code>{{ d.serial }}</code></td><td>{{ d.busnum }}:{{ d.devnum }}</td></tr>
+{% else %}<tr><td colspan="6" class="mut">none</td></tr>{% endfor %}</table></div>
+{% if st.links %}<h2 style="margin-top:1rem">Device links</h2><div class="scroll"><table><tr><th>Link</th><th>Device</th></tr>
+{% for l in st.links %}<tr><td><code>{{ l.link }}</code></td><td><code>{{ l.target }}</code></td></tr>{% endfor %}</table></div>{% endif %}
+</section>
+
+<section class="wide"><h2>Config files</h2>
+<div class="row">{% for f in files %}<a href="/edit/{{ f }}"><code>{{ f }}</code></a>{% else %}<span class="mut">none</span>{% endfor %}</div>
+{% if authed %}<form class="row" method="get" action="/new">
+<input type="text" name="n" placeholder="newboard.yaml" required><button>New file</button></form>{% endif %}
+</section>
+
+{% if log_unit %}<section class="wide" id="log"><h2>Log: {{ log_unit }} <a href="/?log={{ log_unit }}#log" class="mut">refresh</a></h2>
+{% if log is none %}<p class="bad">Not an allowed unit.</p>{% else %}<pre>{{ log or '(empty)' }}</pre>{% endif %}</section>{% endif %}
+{% endblock %}""",
+
+"edit.html": """{% extends "base.html" %}{% block body %}<section class="wide">
+<h2><code>{{ path }}</code>{% if not exists %} <span class="mut">(new)</span>{% endif %}</h2>
+{% if error %}<p class="bad">{{ error }}</p>{% endif %}
+{% if name.endswith('.yaml') %}<p class="mut">This is the live exporter config. If the adi-lg agent manages this board,
+its next run will overwrite manual edits. The previous version is kept as <code>{{ name }}.prev</code>.</p>{% endif %}
+{% if authed %}<form method="post" action="/edit/{{ name }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+<textarea name="text" spellcheck="false">{{ text }}</textarea>
+<div class="row"><label><input type="checkbox" name="apply" value="1" checked> apply now (restart what uses it)</label>
+<span class="sp"></span><button>Save</button> <a href="/">Cancel</a></div></form>
+{% else %}<pre>{{ text }}</pre><p><a href="/">Back</a>{% if has_pw %} · <a href="/login">Log in</a> to edit{% endif %}</p>{% endif %}
+</section>{% endblock %}""",
+}
+TPL = jinja2.Environment(loader=jinja2.DictLoader(TEMPLATES), autoescape=True)
+
+
+# ---------------------------------------------------------------- fake mode
+
+def _fake(cmd):
+    c = " ".join(cmd)
+    if cmd[0] == "ip":
+        return "2: eth0    inet 192.0.2.55/24 brd 192.0.2.255 scope global dynamic eth0\\       valid_lft 86000sec\n"
+    if cmd[0] == "rauc":
+        return json.dumps({"compatible": "rpi2-labgrid-exporter", "booted": "A", "boot_primary": "rootfs.0",
+                           "slots": [{"rootfs.0": {"class": "rootfs", "device": "/dev/mmcblk0p2", "bootname": "A",
+                                                   "state": "booted", "boot_status": "good",
+                                                   "slot_status": {"bundle": {"version": "v0.1.0"}}}},
+                                     {"rootfs.1": {"class": "rootfs", "device": "/dev/mmcblk0p3", "bootname": "B",
+                                                   "state": "inactive", "boot_status": "bad",
+                                                   "slot_status": {}}}]})
+    if cmd[0] == "systemctl" and cmd[1] == "show":
+        units = cmd[cmd.index("--") + 1:]
+        return "\n\n".join(
+            f"Id={u}\nActiveState={'inactive' if 'install' in u or u.startswith('lg-update.s') else 'active'}\n"
+            f"SubState={'dead' if 'install' in u or u.startswith('lg-update.s') else 'running'}\nResult=success\nNRestarts=0"
+            for u in units) + "\n"
+    if cmd[0] == "journalctl":
+        return f"2026-12-18T02:00:00+0000 rpi-lg-example systemd[1]: fake journal for: {c}\n"
+    if cmd[0] == "timedatectl":
+        return "yes\n"
+    return ""
+
+
+def main():
+    make_server().serve_forever()
+
+
+if __name__ == "__main__":
+    main()

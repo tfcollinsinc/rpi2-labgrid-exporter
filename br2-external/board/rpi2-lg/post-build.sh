@@ -42,3 +42,6 @@ done
 
 # empty machine-id: systemd mounts a transient one on the read-only root
 : > "$TARGET/etc/machine-id"
+
+# bytecode left in the overlay by local test runs must not ship
+find "$TARGET/usr/libexec/lg" -name __pycache__ -prune -exec rm -rf {} +

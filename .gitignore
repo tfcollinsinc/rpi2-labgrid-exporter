@@ -4,3 +4,4 @@
 rauc-keys/
 local.mk
 /site/
+__pycache__/

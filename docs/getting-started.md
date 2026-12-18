@@ -87,6 +87,7 @@ Each Pi gets its configuration from a seed folder. Start from
 | `LG_DEPLOY_API`, `LG_DEPLOY_TOKEN` | web UI deployments API for enrollment events (optional) |
 | `LG_UPDATE_URL`, `LG_UPDATE_CHANNEL` | update server and channel (`<url>/<channel>.json`); empty turns updates off |
 | `LOKI_HOST`, `LOKI_PORT` | Loki endpoint for journal shipping; empty turns it off |
+| `LG_WEBUI_PASSWORD` | password for changes in the [web UI](webui.md); empty makes the web UI read-only |
 
 !!! tip
     Point new Pis at a **test** coordinator until they have been checked out.
@@ -114,5 +115,20 @@ On first boot:
 5. **Confirm the slot:** `lg-mark-good` marks the slot good once the network and
    sshd are healthy.
 
-Changes later go to `/data/etc/labgrid/` (or come from the adi-lg agent). A
-reboot, or a restart of the matching unit, applies them.
+## Changing config later
+
+The seed is imported only once. After that, the files live in two places:
+
+| File | Live location | Applied by |
+|---|---|---|
+| `<board>.yaml` | `/var/lib/labgrid/` (on `/data`) | restarting `labgrid-exporter@<board>` |
+| `site.env`, `<board>.env`, `*.rules`, `*.network`, `xvc.env` | `/etc/labgrid/` (on `/data`) | a reboot, or re-running `lg-site` and restarting the exporters |
+
+!!! warning
+    The seed copy of `<board>.yaml` in `/etc/labgrid/` is used only when the
+    live copy doesn't exist yet. Editing it afterwards has no effect: edit
+    `/var/lib/labgrid/<board>.yaml`. If the adi-lg agent manages the board, it
+    rewrites that file on every run.
+
+The easiest way is the [web UI](webui.md), which edits the live files and applies
+them.
