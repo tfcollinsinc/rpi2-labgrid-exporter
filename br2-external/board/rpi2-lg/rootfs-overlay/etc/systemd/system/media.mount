@@ -1,0 +1,14 @@
+[Unit]
+Description=tmpfs /media (read-only root)
+DefaultDependencies=no
+Before=local-fs.target
+Conflicts=umount.target
+
+[Mount]
+What=tmpfs
+Where=/media
+Type=tmpfs
+Options=mode=0755,nosuid,nodev,size=8M
+
+[Install]
+WantedBy=local-fs.target

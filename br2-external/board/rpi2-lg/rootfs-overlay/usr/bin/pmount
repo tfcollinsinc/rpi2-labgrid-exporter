@@ -1,0 +1,6 @@
+#!/bin/sh
+# Minimal pmount(1) stand-in for adi-lg MassStorageDriver: pmount DEV [LABEL]
+set -eu
+DEV=$1; LABEL=${2:-$(basename "$1")}
+mkdir -p "/media/$LABEL"
+exec mount -o noatime "$DEV" "/media/$LABEL"

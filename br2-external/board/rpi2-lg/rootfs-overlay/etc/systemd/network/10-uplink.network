@@ -1,0 +1,13 @@
+# On-board LAN9514/smsc95xx: lab LAN, DHCP (reserve the address per Pi).
+[Match]
+Driver=smsc95xx
+
+[Network]
+DHCP=ipv4
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[DHCPv4]
+UseNTP=yes
+UseHostname=no
+ClientIdentifier=mac

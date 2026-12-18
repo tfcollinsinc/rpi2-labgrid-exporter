@@ -1,0 +1,11 @@
+[Unit]
+Description=Grow the data partition to fill the SD card (first boot only)
+DefaultDependencies=no
+Before=data.mount
+After=systemd-udev-settle.service dev-mmcblk0p4.device
+Requires=dev-mmcblk0p4.device
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/lg/lg-growdata
+RemainAfterExit=yes

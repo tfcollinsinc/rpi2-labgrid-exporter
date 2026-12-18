@@ -1,0 +1,13 @@
+# Generic, DUT-independent rules. Per-DUT names (/dev/lg/*) come from
+# /data/etc/labgrid/*.rules, copied to /run/udev/rules.d at boot.
+
+# Digilent JTAG (HS2/HS3/SMT2 and on-board FT232H/FT2232H probes): interface 0
+# is JTAG (MPSSE); keep ftdi_sio off it so openFPGALoader/XVC can claim it.
+# Other interfaces of the same chip (UARTs) keep their ttyUSB nodes.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", \
+  ATTRS{idVendor}=="0403", ATTRS{manufacturer}=="Digilent", ATTR{bInterfaceNumber}=="00", \
+  RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/ftdi_sio/unbind 2>/dev/null || true'"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="0403", ATTRS{manufacturer}=="Digilent", \
+  MODE="0660", SYMLINK+="lg/jtag-digilent-$attr{serial}"
+# Xilinx Platform Cable USB II
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="03fd", MODE="0660"

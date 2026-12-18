@@ -1,0 +1,15 @@
+[Unit]
+Description=Apply per-site/per-DUT settings from /data (hostname, udev, network, ssh keys)
+DefaultDependencies=no
+After=data.mount boot-firmware.mount systemd-udevd.service
+Requires=data.mount
+Before=network-pre.target sshd.service labgrid-exporter.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/lg/lg-site
+
+[Install]
+WantedBy=sysinit.target

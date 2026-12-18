@@ -1,0 +1,89 @@
+#!/usr/bin/python3
+"""Report this Pi to the labgrid web UI's deployments API.
+
+Uses the existing POST /api/deployments/events contract (stage, hostname,
+IPs, MACs, idempotent event_id) so a Pi shows up on the Deployments page
+exactly like a host installed with install-exporter.sh. It does not create
+NetBox devices or places; that stays with the operator/agent.
+"""
+import json
+import os
+import socket
+import subprocess
+import time
+import urllib.request
+
+API = os.environ.get("LG_DEPLOY_API", "").rstrip("/")
+TOKEN = os.environ.get("LG_DEPLOY_TOKEN", "")
+
+
+def _ips():
+    out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"],
+                         capture_output=True, text=True).stdout
+    return [line.split()[3].split("/")[0] for line in out.splitlines()]
+
+
+def _macs():
+    macs = []
+    for dev in sorted(os.listdir("/sys/class/net")):
+        if dev == "lo":
+            continue
+        try:
+            with open(f"/sys/class/net/{dev}/address") as fh:
+                macs.append(fh.read().strip())
+        except OSError:
+            pass
+    return macs
+
+
+def _boot_id():
+    with open("/proc/sys/kernel/random/boot_id") as fh:
+        return fh.read().strip()
+
+
+def post(stage, message):
+    if not API:
+        print("LG_DEPLOY_API not set; skipping", stage)
+        return
+    body = {
+        "event_id": f"{socket.gethostname()}:{_boot_id()}:{stage}",
+        "hostname": socket.gethostname(),
+        "status": stage,
+        "ip_addresses": _ips(),
+        "mac_addresses": _macs(),
+        "message": message[:1024],
+    }
+    req = urllib.request.Request(
+        f"{API}/api/deployments/events", data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"}, method="POST")
+    if TOKEN:
+        req.add_header("Authorization", f"Bearer {TOKEN}")
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                print(stage, resp.status)
+                return
+        except Exception as exc:  # noqa: BLE001 - best effort reporting
+            print(f"{stage}: attempt {attempt + 1} failed: {exc}")
+            time.sleep(5 * (attempt + 1))
+
+
+def main():
+    with open("/etc/os-release") as fh:
+        rel = dict(line.rstrip().split("=", 1) for line in fh if "=" in line)
+    version = rel.get("IMAGE_VERSION", rel.get("VERSION_ID", "?")).strip('"')
+    slot = next((a.split("=", 1)[1] for a in open("/proc/cmdline").read().split()
+                 if a.startswith("rauc.slot=")), "?")
+    post("first_boot", f"rpi2-lg image {version} slot {slot}")
+    units = subprocess.run(
+        ["systemctl", "list-units", "--state=active", "--no-legend", "--plain",
+         "labgrid-exporter@*"], capture_output=True, text=True).stdout.split()
+    exporters = [u for u in units if u.startswith("labgrid-exporter@")]
+    if exporters:
+        post("exporter_ready", f"{len(exporters)} exporter(s): {' '.join(exporters)}")
+    else:
+        post("setup_started", "no exporter config yet; waiting for agent/seed")
+
+
+if __name__ == "__main__":
+    main()

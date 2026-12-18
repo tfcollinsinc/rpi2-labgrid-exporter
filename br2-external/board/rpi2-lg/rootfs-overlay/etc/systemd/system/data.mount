@@ -1,0 +1,15 @@
+[Unit]
+Description=Persistent data partition
+DefaultDependencies=no
+Before=local-fs.target
+After=lg-growdata.service
+Wants=lg-growdata.service
+
+[Mount]
+What=/dev/mmcblk0p4
+Where=/data
+Type=ext4
+Options=rw,noatime,commit=30
+
+[Install]
+WantedBy=local-fs.target

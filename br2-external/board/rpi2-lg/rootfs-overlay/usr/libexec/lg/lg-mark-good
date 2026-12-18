@@ -1,0 +1,10 @@
+#!/bin/sh
+# Commit the booted RAUC slot once the *OS* is healthy: network up and sshd
+# running (the Pi is reachable and updatable). Deliberately not gated on the
+# coordinator: a lab power cut that keeps the coordinator VM down must not
+# make every Pi fall back to the other slot. Retried by systemd until it passes.
+set -eu
+systemctl is-active -q network-online.target
+systemctl is-active -q sshd.service
+ip -4 -o addr show scope global | grep -q inet
+exec rauc status mark-good booted

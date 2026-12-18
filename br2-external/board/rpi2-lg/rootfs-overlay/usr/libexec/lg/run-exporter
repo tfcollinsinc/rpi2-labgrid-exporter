@@ -1,0 +1,22 @@
+#!/bin/sh
+# labgrid-exporter wrapper. Advertise the Pi's IPv4 address both as the
+# resource host (ser2net) and as extra.proxy, which adi-lg drivers ssh to.
+# labgrid sets proxy from socket.getfqdn() with no CLI override, and a bare
+# Pi hostname is not resolvable from every client (the bq rfc2217 problem),
+# so getfqdn is pinned to the same address before the exporter starts.
+set -eu
+BOARD=$1
+ADDR=${LG_EXPORTER_ADDRESS:-$(ip -4 -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
+[ -n "$ADDR" ] || ADDR=$(cat /run/lg-hostname)
+export LG_PROXY_ADDRESS=${LG_PROXY_ADDRESS:-$ADDR}
+exec /usr/bin/python3 -c '
+import os, socket, sys
+socket.getfqdn = lambda name="": os.environ["LG_PROXY_ADDRESS"]
+from labgrid.remote.exporter import main
+sys.argv[0] = "labgrid-exporter"
+sys.exit(main())
+' \
+	--coordinator "${LG_COORDINATOR:?LG_COORDINATOR not set in site.env}" \
+	--name "${LG_EXPORTER_NAME:-dut-$BOARD}" \
+	--hostname "$ADDR" \
+	"/var/lib/labgrid/$BOARD.yaml"

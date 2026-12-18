@@ -1,0 +1,11 @@
+#!/bin/sh
+# Minimal pumount(1) stand-in: pumount LABEL|DEV|MOUNTPOINT
+set -eu
+T=$1
+case "$T" in
+	/media/*) ;;
+	/dev/*) T=$(findmnt -n -o TARGET --source "$T" | head -n1) ;;
+	*) T=/media/$T ;;
+esac
+umount "$T"
+rmdir "$T" 2>/dev/null || true

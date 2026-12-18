@@ -1,0 +1,16 @@
+# On-demand Xilinx Virtual Cable server for xsdb/hw_server flows that
+# openFPGALoader cannot do itself (ps7/psu_init, ELF download, DCC, MicroBlaze).
+# Instance = probe USB serial. Started over ssh by the client, never at boot:
+#   systemctl start lg-xvc@<probe-serial>
+# then on the x86 runner:  xsdb% connect -xvc-url TCP:<pi-ip>:2542
+# Cable type comes from /etc/labgrid/xvc.env (OFL_CABLE, default digilent_hs2;
+# use jtag-smt2-nc for on-board ZC706/ZCU102/VCU118 probes).
+[Unit]
+Description=XVC server for JTAG probe %i
+After=network-online.target
+
+[Service]
+Environment=OFL_CABLE=digilent_hs2 XVC_PORT=2542
+EnvironmentFile=-/etc/labgrid/xvc.env
+ExecStart=/usr/bin/openFPGALoader --cable ${OFL_CABLE} --usb-serial-num %i --xvc --port ${XVC_PORT}
+Restart=no

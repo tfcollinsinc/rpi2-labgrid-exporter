@@ -1,0 +1,19 @@
+config BR2_PACKAGE_PYTHON_LABGRID
+	bool "python-labgrid"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_ATTRS
+	select BR2_PACKAGE_PYTHON_GRPCIO
+	select BR2_PACKAGE_PYTHON_GRPCIO_REFLECTION
+	select BR2_PACKAGE_PYTHON_PROTOBUF
+	select BR2_PACKAGE_PYTHON_JINJA2
+	select BR2_PACKAGE_PYTHON_PEXPECT
+	select BR2_PACKAGE_PYTHON_PYSERIAL_LABGRID
+	select BR2_PACKAGE_PYTHON_PYUDEV
+	select BR2_PACKAGE_PYTHON_PYUSB
+	select BR2_PACKAGE_PYTHON_PYYAML
+	select BR2_PACKAGE_PYTHON_REQUESTS
+	select BR2_PACKAGE_PYTHON_XMODEM
+	help
+	  labgrid embedded board control library; this image uses only
+	  labgrid-exporter. exceptiongroup/pytest are not installed: the
+	  exporter code path does not import them (client.py/pytestplugin do).

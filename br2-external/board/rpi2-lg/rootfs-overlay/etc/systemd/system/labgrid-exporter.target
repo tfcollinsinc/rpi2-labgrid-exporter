@@ -1,0 +1,6 @@
+[Unit]
+Description=All labgrid exporters on this Pi
+After=lg-site.service
+
+[Install]
+WantedBy=multi-user.target

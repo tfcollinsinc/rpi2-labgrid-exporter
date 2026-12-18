@@ -1,0 +1,14 @@
+# labgrid clients ssh in as root (ser2net/ssh proxying, openFPGALoader,
+# usbsdmux, mass-storage helpers, AgentWrapper python agents, TFTP on :69).
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+HostKey /data/ssh/ssh_host_ed25519_key
+AuthorizedKeysFile /etc/ssh/lg_authorized_keys /run/lg-authorized_keys
+# labgrid's sshmanager uses ControlMaster + port forwards to ser2net
+AllowTcpForwarding yes
+AllowStreamLocalForwarding yes
+MaxSessions 32
+MaxStartups 32:30:64
+ClientAliveInterval 30
+Subsystem sftp /usr/libexec/sftp-server

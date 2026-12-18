@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the update channel and install a newer RAUC bundle
+After=network-online.target time-sync.target
+Wants=network-online.target systemd-time-wait-sync.service
+After=time-sync.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/labgrid/site.env
+ExecStart=/usr/libexec/lg/lg-update

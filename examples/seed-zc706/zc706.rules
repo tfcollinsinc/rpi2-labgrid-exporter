@@ -1,0 +1,2 @@
+# Per-DUT stable names (copied to /run/udev/rules.d by lg-site)
+SUBSYSTEM=="tty", ENV{ID_SERIAL_SHORT}=="XXXX", ENV{ID_USB_INTERFACE_NUM}=="00", SYMLINK+="lg/console"

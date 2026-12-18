@@ -1,0 +1,4 @@
+source "$BR2_EXTERNAL_RPI2_LG_PATH/package/python-pyserial-labgrid/Config.in"
+source "$BR2_EXTERNAL_RPI2_LG_PATH/package/python-labgrid/Config.in"
+source "$BR2_EXTERNAL_RPI2_LG_PATH/package/python-usbsdmux/Config.in"
+source "$BR2_EXTERNAL_RPI2_LG_PATH/package/openfpgaloader-adi/Config.in"

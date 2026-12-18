@@ -1,0 +1,14 @@
+[Unit]
+Description=Ship the journal to Loki (only when LOKI_HOST is set in site.env)
+After=network-online.target lg-site.service
+Wants=network-online.target
+ConditionPathExists=/run/lg-loki
+
+[Service]
+EnvironmentFile=/etc/labgrid/site.env
+ExecStart=/bin/sh -c "HOSTNAME=$$(hostname) exec /usr/bin/fluent-bit -c /etc/fluent-bit/fluent-bit.conf"
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

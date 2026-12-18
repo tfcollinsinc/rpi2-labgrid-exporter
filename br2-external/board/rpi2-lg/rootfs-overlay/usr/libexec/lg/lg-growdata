@@ -1,0 +1,15 @@
+#!/bin/sh
+# Grow partition 4 (data) to the end of the card on first boot. Cheap no-op
+# afterwards: compares the partition end with the disk size in sysfs.
+set -eu
+DISK=mmcblk0
+DEV=/dev/$DISK
+PART=${DEV}p4
+total=$(cat /sys/block/$DISK/size)
+start=$(cat /sys/block/$DISK/${DISK}p4/start)
+size=$(cat /sys/block/$DISK/${DISK}p4/size)
+[ $((total - start - size)) -lt 8192 ] && exit 0
+echo ", +" | sfdisk --no-reread --no-tell-kernel -N 4 "$DEV"
+partx -u -n 4 "$DEV"
+e2fsck -p -f "$PART" || [ $? -le 1 ]
+resize2fs "$PART"

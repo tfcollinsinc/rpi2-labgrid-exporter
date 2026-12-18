@@ -1,0 +1,13 @@
+[Unit]
+Description=Report boot/exporter state to the labgrid web UI deployments API
+After=network-online.target labgrid-exporter.target
+Wants=network-online.target systemd-time-wait-sync.service
+After=time-sync.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/labgrid/site.env
+ExecStart=/usr/libexec/lg/lg-enroll
+
+[Install]
+WantedBy=multi-user.target

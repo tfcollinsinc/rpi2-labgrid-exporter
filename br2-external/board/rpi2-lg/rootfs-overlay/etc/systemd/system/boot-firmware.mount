@@ -1,0 +1,13 @@
+[Unit]
+Description=Firmware/boot partition (U-Boot env for RAUC, seed file)
+DefaultDependencies=no
+Before=local-fs.target
+
+[Mount]
+What=/dev/mmcblk0p1
+Where=/boot/firmware
+Type=vfat
+Options=rw,noatime,umask=0077,flush
+
+[Install]
+WantedBy=local-fs.target

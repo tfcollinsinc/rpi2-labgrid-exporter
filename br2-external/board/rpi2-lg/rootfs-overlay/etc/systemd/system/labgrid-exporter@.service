@@ -1,0 +1,22 @@
+# Same unit name/shape the adi-lg NetBox agent manages on the existing
+# exporters: labgrid-exporter@<board> -> exporter "dut-<board>" serving
+# /var/lib/labgrid/<board>.yaml (agent-rendered or seeded).
+[Unit]
+Description=labgrid exporter dut-%i
+After=network-online.target lg-site.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/labgrid/%i.yaml
+PartOf=labgrid-exporter.target
+
+[Service]
+EnvironmentFile=/etc/labgrid/site.env
+EnvironmentFile=-/etc/labgrid/%i.env
+ExecStart=/usr/libexec/lg/run-exporter %i
+Restart=always
+RestartSec=5
+# ser2net children inherit; keep them in the unit's cgroup
+KillMode=control-group
+Nice=-5
+
+[Install]
+WantedBy=labgrid-exporter.target

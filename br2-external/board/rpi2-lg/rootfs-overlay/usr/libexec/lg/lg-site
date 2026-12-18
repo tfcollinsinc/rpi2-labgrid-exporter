@@ -1,0 +1,55 @@
+#!/bin/sh
+# Apply per-site state from /data. Everything mutable lives on /data; the
+# root filesystem stays read-only. Runtime copies go to /run, which udev,
+# networkd and systemd all read in addition to /etc.
+set -u
+D=/data
+mkdir -p $D/etc/labgrid $D/etc/udev $D/etc/network $D/ssh $D/var/lib/labgrid $D/var/lib/rauc
+
+# 1. one-shot seed dropped on the FAT partition by provision-card.sh (or by
+#    hand from any PC): imported, then removed because it can hold tokens.
+SEED=/boot/firmware/lg-seed
+if [ -d "$SEED" ]; then
+	cp -a "$SEED"/. $D/etc/labgrid/ && rm -rf "$SEED" && sync
+fi
+[ -f $D/etc/labgrid/site.env ] || : > $D/etc/labgrid/site.env
+chmod 0600 $D/etc/labgrid/*.env 2>/dev/null
+. $D/etc/labgrid/site.env
+
+# 2. hostname: seed value, else rpi-lg-<last 3 MAC bytes>
+if [ -n "${LG_HOSTNAME:-}" ]; then
+	H=$LG_HOSTNAME
+else
+	MAC=$(cat /sys/class/net/eth0/address 2>/dev/null || echo 00:00:00:00:00:00)
+	H=rpi-lg-$(echo "$MAC" | cut -d: -f4-6 | tr -d :)
+fi
+hostname "$H"
+echo "$H" > /run/lg-hostname
+
+# 3. ssh host keys + extra authorized keys on /data
+[ -f $D/ssh/ssh_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N '' -f $D/ssh/ssh_host_ed25519_key
+[ -f $D/etc/labgrid/authorized_keys ] && install -m 0600 $D/etc/labgrid/authorized_keys /run/lg-authorized_keys
+
+# 4. per-DUT udev rules (stable /dev/lg/* names) and DUT-side network
+mkdir -p /run/udev/rules.d /run/systemd/network
+cp $D/etc/labgrid/*.rules /run/udev/rules.d/ 2>/dev/null && {
+	udevadm control --reload
+	udevadm trigger --action=add --subsystem-match=tty --subsystem-match=usb --subsystem-match=block --subsystem-match=scsi_generic
+}
+cp $D/etc/labgrid/*.network /run/systemd/network/ 2>/dev/null || true
+
+# 5. optional remote logging
+if [ -n "${LOKI_HOST:-}" ]; then touch /run/lg-loki; fi
+
+# 6. start one exporter per board config present (agent-rendered or seeded).
+#    /etc is read-only, so instances are started, not enabled.
+for f in $D/etc/labgrid/*.yaml; do
+	[ -f "$f" ] || continue
+	b=$(basename "$f" .yaml)
+	[ -f $D/var/lib/labgrid/$b.yaml ] || cp "$f" $D/var/lib/labgrid/$b.yaml
+done
+for f in $D/var/lib/labgrid/*.yaml; do
+	[ -f "$f" ] || continue
+	systemctl start --no-block "labgrid-exporter@$(basename "$f" .yaml).service"
+done
+exit 0

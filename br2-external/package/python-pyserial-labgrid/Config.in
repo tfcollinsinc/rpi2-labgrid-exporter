@@ -1,0 +1,5 @@
+config BR2_PACKAGE_PYTHON_PYSERIAL_LABGRID
+	bool "python-pyserial-labgrid"
+	help
+	  labgrid's fork of pyserial (RFC2217 fixes).
+	  https://pypi.org/project/pyserial-labgrid/

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Pull-based fleet update: LG_UPDATE_URL/<channel>.json = {"version": "...", "url": "...raucb"}
+# rauc verifies the bundle signature against /etc/rauc/keyring.pem and streams
+# it straight into the inactive slot (no local copy needed on a 1 GB Pi).
+set -eu
+[ -n "${LG_UPDATE_URL:-}" ] || { echo "LG_UPDATE_URL not set"; exit 0; }
+CH=${LG_UPDATE_CHANNEL:-stable}
+. /etc/os-release
+CUR=${IMAGE_VERSION:-unknown}
+META=$(python3 -c 'import json,sys,urllib.request;d=json.load(urllib.request.urlopen(sys.argv[1],timeout=20));print(d["version"],d["url"])' "$LG_UPDATE_URL/$CH.json")
+NEW=${META%% *}; URL=${META#* }
+[ "$NEW" = "$CUR" ] && { echo "up to date ($CUR)"; exit 0; }
+# do not reboot under a running test: skip while any place on this exporter is acquired
+if [ -x /usr/libexec/lg/lg-busy ] && /usr/libexec/lg/lg-busy; then echo "exporter busy; deferring"; exit 0; fi
+echo "updating $CUR -> $NEW from $URL"
+rauc install "$URL"
+systemctl reboot

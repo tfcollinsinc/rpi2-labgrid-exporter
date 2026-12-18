@@ -1,0 +1,14 @@
+# Raspberry Pi 2B labgrid exporter: firmware -> U-Boot -> kernel from A/B slot
+kernel=u-boot.bin
+arm_64bit=0
+# cut-down firmware (start_cd.elf/fixup_cd.dat), minimum GPU memory: headless
+start_file=start_cd.elf
+fixup_file=fixup_cd.dat
+gpu_mem=16
+disable_splash=1
+boot_delay=0
+# PL011 on GPIO14/15 for a bench debug console (U-Boot + kernel + getty)
+enable_uart=1
+dtparam=audio=off
+# Let the CPU run at max clock while the exporter starts (thermally fine on 2B)
+initial_turbo=30

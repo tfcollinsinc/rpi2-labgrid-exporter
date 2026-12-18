@@ -1,0 +1,5 @@
+/.cache/
+/output/
+*.pem
+rauc-keys/
+local.mk
