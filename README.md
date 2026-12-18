@@ -22,9 +22,12 @@ Outputs: `output/images/sdcard.img(.xz)` and `rpi2-lg-<version>.raucb`.
 Without `LG_RAUC_KEY_DIR`, a throwaway development signing key is generated in
 the build directory.
 
-CI: `.github/workflows/build.yml` builds the image on every push to `main`, pull
-request and `v*` tag (doc-only changes are skipped) and uploads `sdcard.img.xz` and
-the RAUC bundle as a workflow artifact. CI bundles use the throwaway development key.
+CI: `.github/workflows/build.yml` builds the image on every push, pull request and
+`v*` tag (doc-only changes are skipped). Pushes to `main` replace the rolling
+`development` prerelease; `v*` tags create a release. Both attach `sdcard.img.xz`,
+the RAUC bundle and `SHA256SUMS`. Tagged releases are signed with the
+`RAUC_CERT`/`RAUC_KEY` secrets when set; everything else uses a throwaway
+development key.
 
 ## License
 

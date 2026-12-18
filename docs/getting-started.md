@@ -30,15 +30,31 @@ Outputs, in `$WORK/output/images/`:
 - `sdcard.img` and `sdcard.img.xz`: the full card image
 - `rpi2-lg-<version>.raucb`: the signed update bundle for the A/B slots
 
-### Prebuilt images from CI
+### Prebuilt images
 
-Every push to `main` runs the
-[Build image](https://github.com/tfcollinsinc/rpi2-labgrid-exporter/actions/workflows/build.yml)
-workflow, which uploads `sdcard.img.xz` and the bundle as an artifact.
+The [Build image](https://github.com/tfcollinsinc/rpi2-labgrid-exporter/actions/workflows/build.yml)
+workflow publishes to [GitHub Releases](https://github.com/tfcollinsinc/rpi2-labgrid-exporter/releases):
+
+| Release | When | Signing key |
+|---|---|---|
+| `development` (prerelease) | replaced on every push to `main` | throwaway development key |
+| `vX.Y.Z` | pushing a `v*` tag (tags with a `-`, like `v0.2.0-rc1`, become prereleases) | production key from the `RAUC_CERT` / `RAUC_KEY` secrets, or a development key with a warning if they aren't set |
+
+Each release has `sdcard.img.xz`, the `rpi2-lg-<version>.raucb` bundle and `SHA256SUMS`.
+Pull requests and other branches only upload a workflow artifact.
 
 !!! note
-    CI artifacts are signed with a throwaway development key. They are for testing
-    only, and bundles from one CI run won't install on an image from another run.
+    A development key is generated fresh for every build, and an image trusts only the
+    key it was built with. Bundles from one development build won't install on an
+    image from another, and no development image will accept a production bundle.
+    Use them for bench testing only.
+
+To cut a release:
+
+```sh
+git tag -a v0.1.0 -m "v0.1.0"
+git push origin v0.1.0
+```
 
 ## Prepare a seed
 

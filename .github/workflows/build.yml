@@ -48,15 +48,36 @@ jobs:
           key: br-dl-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**') }}
           restore-keys: br-dl-
 
+      # Tagged releases are signed with the production RAUC key when the
+      # RAUC_CERT / RAUC_KEY secrets (PEM) exist. Everything else, and tags
+      # without those secrets, gets a throwaway development key whose cert
+      # becomes the image's only trusted key.
+      - name: Release signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RAUC_CERT: ${{ secrets.RAUC_CERT }}
+          RAUC_KEY: ${{ secrets.RAUC_KEY }}
+        run: |
+          if [ -z "$RAUC_CERT" ] || [ -z "$RAUC_KEY" ]; then
+            echo "::warning::RAUC_CERT/RAUC_KEY not set; release is signed with a development key"
+            exit 0
+          fi
+          d="$RUNNER_TEMP/rauc-keys"
+          mkdir -p "$d"
+          printf '%s\n' "$RAUC_CERT" > "$d/cert.pem"
+          (umask 077; printf '%s\n' "$RAUC_KEY" > "$d/key.pem")
+          echo "LG_RAUC_KEY_DIR=$d" >> "$GITHUB_ENV"
+
       - name: Build
         run: make JOBS="$(nproc)"
 
       - name: Sizes
         run: make sizes
 
-      # Without LG_RAUC_KEY_DIR the bundle is signed with a throwaway development
-      # key and the image's keyring trusts only that key. These artifacts are
-      # for testing, not for fleet use.
+      - name: Remove signing key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/rauc-keys"
+
       - name: Upload image
         uses: actions/upload-artifact@v7
         with:
@@ -66,3 +87,49 @@ jobs:
             /mnt/work/output/images/*.raucb
           compression-level: 0
           if-no-files-found: error
+
+  # v* tags get a release; pushes to main replace the rolling "development"
+  # prerelease, so it always holds the newest main build.
+  release:
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rpi2-labgrid-exporter-${{ github.sha }}
+          path: dist
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pre=()
+          case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "$GITHUB_REF_NAME" --generate-notes "${pre[@]}"
+
+      - name: Development release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh release delete development --yes --cleanup-tag || true
+          gh release create development dist/* --prerelease --target "$GITHUB_SHA" \
+            --title "Development build (${GITHUB_SHA::7})" \
+            --notes "Rolling build of main at $GITHUB_SHA. Replaced on every push to main.
+
+          Signed with a throwaway development RAUC key: for testing only. Bundles
+          install only on an image from the same build."
