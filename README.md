@@ -19,3 +19,8 @@ Build (Buildroot 2025.02.9 LTS; work dirs default to `.cache/`, override with `W
 Outputs: `output/images/sdcard.img(.xz)` and `rpi2-lg-<version>.raucb`.
 Without `LG_RAUC_KEY_DIR`, a throwaway development signing key is generated in
 the build directory.
+
+## License
+
+Apache-2.0, see `LICENSE`. Packages built into the image keep their own licenses;
+`make legal-info` in the Buildroot output lists them.
