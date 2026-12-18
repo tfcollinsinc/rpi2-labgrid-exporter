@@ -1,0 +1,3 @@
+self-hosted-runner:
+  # org "hardware" runner group (LAN lab hosts)
+  labels: [hw, hw-coordinator]

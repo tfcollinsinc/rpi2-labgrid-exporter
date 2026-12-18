@@ -9,9 +9,11 @@ on:
     paths-ignore: ['docs/**', '**.md', 'LICENSE', 'mkdocs.yml', '.github/workflows/docs.yml']
   workflow_dispatch:
 
+# Newer pushes cancel older PR builds only: a main or tag run may be
+# installing on the test Pi, which must never be interrupted.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -25,7 +27,7 @@ jobs:
         with:
           python-version: '3.12'  # same as the image
       - run: pip install 'jinja2==3.1.6' 'pyyaml==6.0.2'
-      - name: Web UI tests
+      - name: Unit tests
         run: python -m unittest discover -s tests -v
 
   build:
@@ -60,18 +62,18 @@ jobs:
           key: br-dl-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**') }}
           restore-keys: br-dl-
 
-      # Tagged releases are signed with the production RAUC key when the
-      # RAUC_CERT / RAUC_KEY secrets (PEM) exist. Everything else, and tags
-      # without those secrets, gets a throwaway development key whose cert
-      # becomes the image's only trusted key.
+      # main and v* tags are signed with the RAUC_CERT / RAUC_KEY secrets
+      # (PEM), so every image they produce accepts every later one. PR builds
+      # (no secrets) get a throwaway key whose cert becomes that image's only
+      # trusted key; they are never installed anywhere.
       - name: Release signing key
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         env:
           RAUC_CERT: ${{ secrets.RAUC_CERT }}
           RAUC_KEY: ${{ secrets.RAUC_KEY }}
         run: |
           if [ -z "$RAUC_CERT" ] || [ -z "$RAUC_KEY" ]; then
-            echo "::warning::RAUC_CERT/RAUC_KEY not set; release is signed with a development key"
+            echo "::warning::RAUC_CERT/RAUC_KEY not set; image is signed with a throwaway key"
             exit 0
           fi
           d="$RUNNER_TEMP/rauc-keys"
@@ -143,5 +145,64 @@ jobs:
             --title "Development build (${GITHUB_SHA::7})" \
             --notes "Rolling build of main at $GITHUB_SHA. Replaced on every push to main.
 
-          Signed with a throwaway development RAUC key: for testing only. Bundles
-          install only on an image from the same build."
+          Signed with the same RAUC key as the tagged releases, so the bundle
+          installs on any release or development image. Not a release: use for testing."
+
+  # Install the new bundle on the test Pi, check it, roll back on failure.
+  # Runs on the org's LAN "hardware" runners; the Pi's ssh key lives in the
+  # rpi-test environment, which only main and v* tags can use. Off until the
+  # repo variable DEVICE_TEST_ENABLED is "true" (the Pi needs a manual flash
+  # with the CI key first).
+  device-test:
+    needs: build
+    if: >-
+      vars.DEVICE_TEST_ENABLED == 'true' && github.event_name != 'pull_request' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
+    runs-on: [self-hosted, hw, hw-coordinator]
+    environment: rpi-test
+    timeout-minutes: 75
+    concurrency:
+      group: device-test-rpi2
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: rpi2-labgrid-exporter-${{ github.sha }}
+          path: ${{ runner.temp }}/dist
+
+      - name: ssh agent
+        env:
+          PI_SSH_KEY: ${{ secrets.PI_SSH_KEY }}
+          PI_KNOWN_HOSTS: ${{ vars.PI_KNOWN_HOSTS }}
+        run: |
+          # key only in the agent, never on disk; the agent dies after the job
+          eval "$(ssh-agent -s)" >/dev/null
+          printf '%s\n' "$PI_SSH_KEY" | ssh-add - 2>&1
+          printf '%s\n' "$PI_KNOWN_HOSTS" > "$RUNNER_TEMP/pi_known_hosts"
+          { echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"; echo "SSH_AGENT_PID=$SSH_AGENT_PID"; } >> "$GITHUB_ENV"
+
+      - name: Install and test on the Pi
+        env:
+          PI_HOST: ${{ vars.PI_HOST }}
+        run: |
+          python3 ci/device_test.py --host "$PI_HOST" \
+            --bundle "$(ls "$RUNNER_TEMP"/dist/rpi2-lg-*.raucb)" \
+            --summary "$GITHUB_STEP_SUMMARY" --logs "$RUNNER_TEMP/pi-logs" \
+            --ssh-opt=-oUserKnownHostsFile="$RUNNER_TEMP/pi_known_hosts" \
+            --ssh-opt=-oStrictHostKeyChecking=yes
+
+      - name: Pi logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: device-test-logs-${{ github.sha }}
+          path: ${{ runner.temp }}/pi-logs
+          if-no-files-found: ignore
+
+      - name: Clean up
+        if: always()
+        run: |
+          [ -n "${SSH_AGENT_PID:-}" ] && kill "$SSH_AGENT_PID" || true
+          rm -rf "$RUNNER_TEMP/pi_known_hosts" "$RUNNER_TEMP/dist" "$RUNNER_TEMP/pi-logs"
