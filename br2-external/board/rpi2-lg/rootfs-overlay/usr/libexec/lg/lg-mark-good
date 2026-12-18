@@ -7,4 +7,6 @@ set -eu
 systemctl is-active -q network-online.target
 systemctl is-active -q sshd.service
 ip -4 -o addr show scope global | grep -q inet
-exec rauc status mark-good booted
+rauc status mark-good booted
+# committed: no longer on trial (see lg-rauc-handler, lg-trial-deadline)
+rm -f "${LG_ROOT:-}/data/var/lib/lg/trial"

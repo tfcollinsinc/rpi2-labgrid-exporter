@@ -1,0 +1,12 @@
+#!/bin/sh
+# A freshly installed slot that is still unconfirmed this long after boot
+# is not going to become healthy: reboot so U-Boot spends another try on it
+# (3 tries, then it boots the previous slot). Boots of an already committed
+# slot never get here: there is no marker for them.
+M=${LG_ROOT:-}/data/var/lib/lg/trial
+[ -f "$M" ] || exit 0
+want=$(cat "$M")
+booted=$(sed -n 's/.*rauc\.slot=\([^ ]*\).*/\1/p' "${LG_ROOT:-}/proc/cmdline")
+[ -n "$booted" ] && [ "$want" = "$booted" ] || exit 0
+echo "slot $booted still unconfirmed after the trial deadline; rebooting"
+systemctl reboot

@@ -1,0 +1,9 @@
+[Unit]
+Description=Trial-boot deadline for a newly installed slot
+
+[Timer]
+OnBootSec=10min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+#!/bin/sh
+# RAUC post-install handler: mark the slot just written as on trial. It stays
+# on trial until lg-mark-good commits it; lg-trial-deadline reboots a trial
+# boot that never gets there, so U-Boot's boot counter falls back to the old
+# slot. Must not fail: a failing handler would abort the install.
+M=${LG_ROOT:-}/data/var/lib/lg/trial
+for i in ${RAUC_TARGET_SLOTS:-}; do
+	eval b=\${RAUC_SLOT_BOOTNAME_$i:-}
+	[ -n "$b" ] || continue
+	mkdir -p "${M%/*}" && echo "$b" > "$M.new" && mv "$M.new" "$M" && sync
+done
+exit 0

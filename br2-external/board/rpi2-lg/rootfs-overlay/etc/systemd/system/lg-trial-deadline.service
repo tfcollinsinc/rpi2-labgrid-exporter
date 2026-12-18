@@ -1,0 +1,8 @@
+[Unit]
+Description=Reboot a newly installed slot that never became healthy
+ConditionPathExists=/data/var/lib/lg/trial
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/lg/lg-trial-deadline
