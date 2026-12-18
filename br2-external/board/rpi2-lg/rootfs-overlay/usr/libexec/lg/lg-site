@@ -20,8 +20,11 @@ chmod 0600 $D/etc/labgrid/*.env 2>/dev/null
 if [ -n "${LG_HOSTNAME:-}" ]; then
 	H=$LG_HOSTNAME
 else
-	MAC=$(cat /sys/class/net/eth0/address 2>/dev/null || echo 00:00:00:00:00:00)
-	H=rpi-lg-$(echo "$MAC" | cut -d: -f4-6 | tr -d :)
+	# SoC serial: unique per board and always readable. The old eth0 MAC
+	# never existed: the Pi 2's USB Ethernet is named enu1u1.
+	SN=$(tr -d '\0' < /sys/firmware/devicetree/base/serial-number 2>/dev/null)
+	[ -n "$SN" ] || SN=$(sed -n 's/^Serial[[:space:]]*: *//p' /proc/cpuinfo)
+	H=rpi-lg-$(printf '%s' "${SN:-000000}" | tail -c 6)
 fi
 hostname "$H"
 echo "$H" > /run/lg-hostname

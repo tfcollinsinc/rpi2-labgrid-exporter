@@ -167,6 +167,14 @@ def addresses():
     return out
 
 
+def wired_mac():
+    # the Pi 2's USB Ethernet is named enu1u1 (predictable naming), not eth0
+    for name in sorted(os.listdir(ROOT + "/sys/class/net")) if os.path.isdir(ROOT + "/sys/class/net") else []:
+        if name.startswith(("en", "eth")):
+            return read(f"{ROOT}/sys/class/net/{name}/address").strip()
+    return ""
+
+
 def sysinfo():
     osr = read_env(ROOT + "/etc/os-release") or read_env(ROOT + "/usr/lib/os-release")
     up = float((read("/proc/uptime", "0").split() or ["0"])[0])
@@ -191,7 +199,7 @@ def sysinfo():
         "disk": disk,
         "time_synced": run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"]).strip() == "yes",
         "addresses": addresses(),
-        "mac": read(ROOT + "/sys/class/net/eth0/address").strip(),
+        "mac": wired_mac(),
     }
     if FAKE:  # Pi-like numbers instead of the development PC's
         info.update(uptime="0d 03h 12m", load="0.08 0.11 0.09", mem_used_mb=118,
