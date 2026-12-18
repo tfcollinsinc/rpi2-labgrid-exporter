@@ -1,7 +1,7 @@
 # Example exporter config (normally rendered by the adi-lg agent from
-# exporter_configs/templates). Exported as dut-zc706. Placeholder values only;
+# exporter_configs/templates). Exported as dut-example. Placeholder values only;
 # not a live place.
-zc706:
+example:
   location: test-bench
   RawSerialPort:
     port: /dev/serial/by-id/usb-Silicon_Labs_CP2103_USB_to_UART_Bridge_Controller_XXXX-if00-port0
