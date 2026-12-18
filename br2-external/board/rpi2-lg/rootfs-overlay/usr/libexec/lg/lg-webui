@@ -141,7 +141,7 @@ def unit_states(units):
 
 def rauc_status():
     try:
-        d = json.loads(run(["rauc", "status", "--output-format=json"]) or "null")
+        d = json.loads(run(["rauc", "status", "--detailed", "--output-format=json"]) or "null")
     except ValueError:
         d = None
     if not isinstance(d, dict):
@@ -154,6 +154,7 @@ def rauc_status():
                           "device": info.get("device"), "state": info.get("state"),
                           "boot_status": info.get("boot_status"),
                           "version": bundle.get("version")})
+    slots.sort(key=lambda x: x["name"])  # rauc emits them in hash-table order
     return {"booted": d.get("booted"), "primary": d.get("boot_primary"), "slots": slots}
 
 
@@ -275,7 +276,9 @@ def save(name, text, apply):
     text = text.replace("\r\n", "\n")
     if text and not text.endswith("\n"):
         text += "\n"
-    if ext == "yaml":
+    if ext == "yaml" and ("{{" in text or "{%" in text):
+        pass  # labgrid renders Jinja2 (e.g. {{ env['X'] }}) before parsing; can't check here
+    elif ext == "yaml":
         try:
             data = yaml.safe_load(text)
         except yaml.YAMLError as e:

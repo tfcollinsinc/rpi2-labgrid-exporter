@@ -51,7 +51,7 @@ class WebUITest(unittest.TestCase):
         dev = os.path.join(ROOT, "sys/bus/usb/devices/1-1.3")
         os.makedirs(dev)
         for k, v in dict(idVendor="0403", idProduct="6014", manufacturer="Digilent",
-                         product="Digilent USB Device", serial="210251841453",
+                         product="Digilent USB Device", serial="210000000001",
                          busnum="1", devnum="5").items():
             write(f"sys/bus/usb/devices/1-1.3/{k}", v + "\n")
         cls.srv = W.Server(("127.0.0.1", 0), W.Handler)
@@ -91,7 +91,7 @@ class WebUITest(unittest.TestCase):
         self.assertEqual(r.status, 200)
         self.assertIn("v9.9.9", page)
         self.assertIn("dut-example", page)
-        self.assertIn("210251841453", page)
+        self.assertIn("210000000001", page)
         self.assertIn("192.0.2.55/24", page)
         self.assertNotIn('name="csrf"', page)  # no forms without login
         self.assertIn("Log in", page)
@@ -201,6 +201,11 @@ class WebUITest(unittest.TestCase):
             self.assertEqual(fh.read(), YAML)
         self.assertEqual(W.FAKE_ACTIONS,
                          [["systemctl", "restart", "--no-block", "labgrid-exporter@example.service"]])
+
+    def test_save_yaml_template_not_parsed(self):
+        text = "example:\n  NetworkService:\n    address: {{ env['DUT_IP'] }}\n"
+        r, _ = self.req("POST", "/edit/example.yaml", {"text": text, "csrf": self.csrf()}, auth=PASSWORD)
+        self.assertEqual(r.status, 303)
 
     def test_save_env_validates_and_is_private(self):
         r, _ = self.req("POST", "/edit/example.env", {"text": "not an env line", "csrf": self.csrf()},
