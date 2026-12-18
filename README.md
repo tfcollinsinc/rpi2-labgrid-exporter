@@ -20,6 +20,10 @@ Outputs: `output/images/sdcard.img(.xz)` and `rpi2-lg-<version>.raucb`.
 Without `LG_RAUC_KEY_DIR`, a throwaway development signing key is generated in
 the build directory.
 
+CI: `.github/workflows/build.yml` builds the image on every push to `main`, pull
+request and `v*` tag (doc-only changes are skipped) and uploads `sdcard.img.xz` and
+the RAUC bundle as a workflow artifact. CI bundles use the throwaway development key.
+
 ## License
 
 Apache-2.0, see `LICENSE`. Packages built into the image keep their own licenses;

@@ -1,0 +1,68 @@
+name: Build image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['docs/**', '**.md', 'LICENSE']
+  pull_request:
+    paths-ignore: ['docs/**', '**.md', 'LICENSE']
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      # The build needs ~10 GB; the runner's /mnt disk has far more room than /.
+      WORK: /mnt/work
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # post-build.sh stamps `git describe` into os-release
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bzip2 cpio file git openssl patch perl python3 \
+            rsync unzip wget xz-utils
+
+      - name: Prepare work directory
+        run: |
+          sudo mkdir -p "$WORK"
+          sudo chown "$(id -u):$(id -g)" "$WORK"
+          df -h / /mnt
+
+      - name: Cache downloads
+        uses: actions/cache@v6
+        with:
+          path: /mnt/work/dl
+          key: br-dl-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**') }}
+          restore-keys: br-dl-
+
+      - name: Build
+        run: make JOBS="$(nproc)"
+
+      - name: Sizes
+        run: make sizes
+
+      # Without LG_RAUC_KEY_DIR the bundle is signed with a throwaway development
+      # key and the image's keyring trusts only that key. These artifacts are
+      # for testing, not for fleet use.
+      - name: Upload image
+        uses: actions/upload-artifact@v7
+        with:
+          name: rpi2-labgrid-exporter-${{ github.sha }}
+          path: |
+            /mnt/work/output/images/sdcard.img.xz
+            /mnt/work/output/images/*.raucb
+          compression-level: 0
+          if-no-files-found: error
