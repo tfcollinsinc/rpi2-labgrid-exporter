@@ -37,21 +37,21 @@ workflow publishes to [GitHub Releases](https://github.com/tfcollinsinc/rpi2-lab
 
 | Release | When | Signing key |
 |---|---|---|
-| `development` (prerelease) | replaced on every push to `main` | throwaway development key |
+| `development` (prerelease) | replaced on every push to `main` | release key from the `RAUC_CERT` / `RAUC_KEY` secrets |
 | `vX.Y.Z` | pushing a `v*` tag (tags with a `-`, like `v0.2.0-rc1`, become prereleases) | release key from the `RAUC_CERT` / `RAUC_KEY` secrets, or a throwaway key with a warning if they aren't set |
 
 Each release has `sdcard.img.xz`, the `rpi2-lg-<version>.raucb` bundle and `SHA256SUMS`.
 Pull requests and other branches only upload a workflow artifact.
 
 !!! note
-    A development key is generated fresh for every build, and an image trusts only the
-    key it was built with. Bundles from one development build won't install on an
-    image from another, and no development image will accept a production bundle.
-    Use them for bench testing only.
+    Pull request builds can't read the secrets, so they are signed with a throwaway
+    key generated for that build, and the image trusts only that key. Never flash or
+    install one on a Pi you want to keep updating: it will refuse every later bundle.
 
 The release key in the secrets today is a long-lived **development** key
-(`CN=release-dev`, valid until 2036). Every tagged image trusts it, so bundles from
-any tagged release install on any other. Before Pis go into the fleet, replace it
+(`CN=release-dev`, valid until 2036). Every `main` and tagged image trusts it, so
+any of their bundles installs on any other. Each `main` build is also installed
+and tested on a real Pi when the [device test](device-test.md) is enabled. Before Pis go into the fleet, replace it
 with a production key kept offline, and update both secrets.
 
 To cut a release:

@@ -26,9 +26,10 @@ the build directory.
 CI: `.github/workflows/build.yml` builds the image on every push, pull request and
 `v*` tag (doc-only changes are skipped). Pushes to `main` replace the rolling
 `development` prerelease; `v*` tags create a release. Both attach `sdcard.img.xz`,
-the RAUC bundle and `SHA256SUMS`. Tagged releases are signed with the
-`RAUC_CERT`/`RAUC_KEY` secrets when set; everything else uses a throwaway
-development key.
+the RAUC bundle and `SHA256SUMS`. `main` and tagged builds are signed with the
+`RAUC_CERT`/`RAUC_KEY` secrets; pull requests use a throwaway key. When enabled,
+a `device-test` job installs each `main`/tag build on a test Pi over ssh, checks
+it and rolls it back on failure (`ci/device_test.py`, see the docs).
 
 ## License
 

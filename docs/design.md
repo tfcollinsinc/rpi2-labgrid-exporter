@@ -167,12 +167,24 @@ What the web UI needs for a smooth Pi fleet (proposed, not built):
   HTTP straight into the inactive slot, so no local copy is needed on a 1 GB Pi.
 - **Trigger:** `lg-update.timer` runs every 6 h with jitter. It fetches
   `LG_UPDATE_URL/<channel>.json` = `{"version", "url"}`, installs, and reboots, deferring while
-  the exporter is busy. **The `lg-busy` hook ("is any place on this exporter acquired?") is not
-  written yet.** This is only harmless while `LG_UPDATE_URL` is empty, which is the default.
+  the exporter is busy: `lg-busy` asks the coordinator REST API (`GET /api/places`) whether a
+  place matching one of this Pi's `dut-*` exporters is acquired. No coordinator, or one that
+  can't be reached, counts as free.
 - **Health gate:** `lg-mark-good` marks the slot good once the *OS* is healthy: network-online,
   sshd and a global IPv4 address. It retries every 30 s. It deliberately does not depend on the
   coordinator, so a coordinator outage cannot push the fleet onto the other slot. Fresh cards
   boot with `BOOT_ORDER=A` only, so an empty slot B is never tried.
+- **Self-recovery:** every failure mode of a new slot ends in a reboot, and three reboots
+  without `mark-good` make U-Boot boot the previous slot:
+    - kernel panic: `panic=5`;
+    - hang: systemd arms the BCM2835 hardware watchdog (`RuntimeWatchdogSec=10s`,
+      `RebootWatchdogSec=2min`);
+    - boots but never healthy: RAUC's post-install handler (`lg-rauc-handler`) writes
+      `/data/var/lib/lg/trial`; `lg-trial-deadline.timer` reboots 10 min after boot if the
+      marker still names the booted slot. `lg-mark-good` removes it. Boots of a committed slot
+      have no marker, so a network outage never makes a Pi reboot itself.
+- **Device test:** CI installs every `main` and tag build on a test Pi and rolls it back on
+  failure; see [Device test](device-test.md).
 - **Coverage:** RAUC replaces the rootfs slot (userspace + kernel). Firmware, U-Boot, `boot.scr`
   and the DTBs on the FAT partition are not A/B. Changing them needs a separate, rarer, guarded
   step: a RAUC `boot` slot of type vfat, or a re-flash.
@@ -229,7 +241,8 @@ Not yet verified (needs a Pi 2B):
 - first-boot growdata;
 - udev and Digilent unbind;
 - a real exporter registering with a *test* coordinator;
-- RAUC install and rollback.
+- RAUC install and rollback (covered by the [device test](device-test.md) once a Pi is
+  enrolled).
 
 Trims not yet done:
 - `BR2_PACKAGE_PYTHON3` modules: the full stdlib is included, about 10-15 MB could go.

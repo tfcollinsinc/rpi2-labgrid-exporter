@@ -34,6 +34,7 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - Web UI: webui.md
+  - Device test: device-test.md
   - Requirements: requirements.md
   - Design: design.md
 
