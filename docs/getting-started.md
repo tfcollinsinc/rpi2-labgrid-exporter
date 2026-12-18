@@ -38,7 +38,7 @@ workflow publishes to [GitHub Releases](https://github.com/tfcollinsinc/rpi2-lab
 | Release | When | Signing key |
 |---|---|---|
 | `development` (prerelease) | replaced on every push to `main` | throwaway development key |
-| `vX.Y.Z` | pushing a `v*` tag (tags with a `-`, like `v0.2.0-rc1`, become prereleases) | production key from the `RAUC_CERT` / `RAUC_KEY` secrets, or a development key with a warning if they aren't set |
+| `vX.Y.Z` | pushing a `v*` tag (tags with a `-`, like `v0.2.0-rc1`, become prereleases) | release key from the `RAUC_CERT` / `RAUC_KEY` secrets, or a throwaway key with a warning if they aren't set |
 
 Each release has `sdcard.img.xz`, the `rpi2-lg-<version>.raucb` bundle and `SHA256SUMS`.
 Pull requests and other branches only upload a workflow artifact.
@@ -48,6 +48,11 @@ Pull requests and other branches only upload a workflow artifact.
     key it was built with. Bundles from one development build won't install on an
     image from another, and no development image will accept a production bundle.
     Use them for bench testing only.
+
+The release key in the secrets today is a long-lived **development** key
+(`CN=release-dev`, valid until 2036). Every tagged image trusts it, so bundles from
+any tagged release install on any other. Before Pis go into the fleet, replace it
+with a production key kept offline, and update both secrets.
 
 To cut a release:
 
