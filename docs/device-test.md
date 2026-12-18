@@ -20,6 +20,7 @@ then checks:
 | `exporters` | every `labgrid-exporter@<board>` with a config is active (skipped when `LG_COORDINATOR` is empty) |
 | `jtag-tool` | `openFPGALoader --scan-usb` runs (the probe count is reported, not required) |
 | `watchdog` | the hardware watchdog is armed |
+| `modules` | `dm_verity` (needed by RAUC) and the USB serial, storage and `sg` drivers can load |
 | `rollback-slot` | the previous slot is still marked good, so it can be rolled back to |
 | `busy-hook` | `lg-busy` runs |
 

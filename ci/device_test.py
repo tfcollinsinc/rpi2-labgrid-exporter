@@ -98,6 +98,8 @@ for s in d["slots"]:
         if v.get("bootname") and v["bootname"] != d["booted"]:
             print(v["bootname"], v.get("boot_status"))')
 case "$o" in *" good") r=0 ;; *) r=1 ;; esac; c rollback-slot $r "other slot: $o"
+bad=; for m in dm_verity ftdi_sio cp210x pl2303 usb_storage sg; do modprobe -n -q $m || bad="$bad $m"; done
+[ -z "$bad" ]; c modules $? "${bad:+cannot load:$bad}${bad:-dm_verity ftdi_sio cp210x pl2303 usb_storage sg loadable}"
 [ -x /usr/libexec/lg/lg-busy ] && { /usr/libexec/lg/lg-busy >/dev/null; [ $? -le 1 ]; }; c busy-hook $? "lg-busy runs"
 """
 

@@ -1,3 +1,8 @@
+# Plain .ko files: Buildroot's host depmod and the target kmod are built
+# without xz, so compressed modules gave an empty modules.dep (nothing loads)
+CONFIG_MODULE_COMPRESS_NONE=y
+# CONFIG_MODULE_COMPRESS_XZ is not set
+
 # Built-ins needed before /data and udev are up
 CONFIG_EXT4_FS=y
 CONFIG_VFAT_FS=y

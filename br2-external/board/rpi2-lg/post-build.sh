@@ -5,6 +5,15 @@ TARGET=$1
 BOARD_DIR=$(dirname "$0")
 KEYS=${LG_RAUC_KEY_DIR:-$BASE_DIR/rauc-keys}
 
+# Every exporter driver (USB serial, storage, dm-verity for RAUC) is a module:
+# an empty modules.dep means none of them can load on the Pi.
+for d in "$TARGET"/lib/modules/*/; do
+	[ -s "$d/modules.dep" ] || { echo "ERROR: empty $d/modules.dep" >&2; exit 1; }
+	for m in dm-verity ftdi_sio cp210x usb-storage sg; do
+		grep -q "/${m}\.ko:" "$d/modules.dep" || grep -q "/$(echo $m | tr _ -)\.ko:" "$d/modules.dep" || { echo "ERROR: $m missing from $d/modules.dep" >&2; exit 1; }
+	done
+done
+
 # Image version stamped into os-release (read by lg-enroll / lg-update)
 VER=${LG_IMAGE_VERSION:-$(git -C "$BR2_EXTERNAL_RPI2_LG_PATH" describe --always --dirty 2>/dev/null || echo dev)}
 sed -i '/^IMAGE_VERSION=/d;/^IMAGE_ID=/d' "$TARGET/usr/lib/os-release"
