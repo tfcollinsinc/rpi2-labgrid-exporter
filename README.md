@@ -8,7 +8,7 @@ exporter for one FPGA DUT: labgrid 26.0.1 exporter, ser2net, openFPGALoader
 - `docs/design.md`: build-system choice, layout, boot, enrollment, updates
 - `br2-external/`: Buildroot external tree (`rpi2_lg_exporter_defconfig`)
 - `scripts/provision-card.sh`: flash + per-Pi seed
-- `examples/seed-zc706/`: placeholder seed (not a live config)
+- `examples/seed-example/`: placeholder seed (not a live config)
 
 Build (Buildroot 2025.02.9 LTS; work dirs default to `.cache/`, override with `WORK=` or `local.mk`):
 
