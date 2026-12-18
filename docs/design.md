@@ -235,14 +235,24 @@ qemu-arm against a throwaway local coordinator (`127.0.0.1:20999`, scratch venv 
 MassStorageDevice and XilinxDeviceJTAG. The adi-lg-only classes export without adi_lg_plugins
 installed, and `proxy`/`host` show the pinned IP.
 
-Not yet verified (needs a Pi 2B):
-- actual boot time;
-- U-Boot `boot.scr` slot selection and `saveenv` to FAT;
-- first-boot growdata;
-- udev and Digilent unbind;
-- a real exporter registering with a *test* coordinator;
-- RAUC install and rollback (covered by the [device test](device-test.md) once a Pi is
-  enrolled).
+Verified on a Pi 2B (2026-12-18, with `ci/device_test.py`):
+- U-Boot `boot.scr` slot selection and `saveenv` to FAT; first-boot growdata (`/data` grew
+  to 12.8 GB on a 16 GB card).
+- RAUC install A → B, commit, and all device-test checks (web UI, watchdog, module loading,
+  `openFPGALoader --scan-usb`).
+- Rollback after a failed check (`mark-bad` + reboot), and automatic rollback of an image
+  that never commits (sshd masked): three 5-minute trial boots, then U-Boot boots the previous
+  slot, 17 min from install to recovery with no help.
+- Root filesystem 184 MB of 290 MB used; about 30 MB RAM in use after boot.
+
+The first boots on hardware found four bugs that emulation had missed, all fixed: RAUC's
+mount prefix on the read-only root, an empty `modules.dep` (xz-compressed modules), the
+`eth0` hostname lookup (the NIC is `enu1u1`), and RAUC built without JSON output.
+
+Not yet verified:
+- boot time (no `systemd-analyze` in the image);
+- udev and Digilent unbind with a probe attached;
+- a real exporter registering with a coordinator.
 
 Trims not yet done:
 - `BR2_PACKAGE_PYTHON3` modules: the full stdlib is included, about 10-15 MB could go.
