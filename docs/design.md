@@ -180,7 +180,7 @@ What the web UI needs for a smooth Pi fleet (proposed, not built):
     - hang: systemd arms the BCM2835 hardware watchdog (`RuntimeWatchdogSec=10s`,
       `RebootWatchdogSec=2min`);
     - boots but never healthy: RAUC's post-install handler (`lg-rauc-handler`) writes
-      `/data/var/lib/lg/trial`; `lg-trial-deadline.timer` reboots 10 min after boot if the
+      `/data/var/lib/lg/trial`; `lg-trial-deadline.timer` reboots 5 min after boot if the
       marker still names the booted slot. `lg-mark-good` removes it. Boots of a committed slot
       have no marker, so a network outage never makes a Pi reboot itself.
 - **Device test:** CI installs every `main` and tag build on a test Pi and rolls it back on

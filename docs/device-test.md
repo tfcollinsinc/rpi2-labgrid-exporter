@@ -39,7 +39,7 @@ the `device-test-logs-<sha>` artifact.
 How a failing image gets rolled back:
 
 - **Boots, commits, fails a check:** the job runs `rauc status mark-bad booted` and reboots.
-- **Boots but never commits:** after 10 min, `lg-trial-deadline` reboots it. The job also
+- **Boots but never commits:** after 5 min, `lg-trial-deadline` reboots it. The job also
   marks it bad if it can still reach it.
 - **Hangs:** the hardware watchdog reboots it.
 - **Kernel panic:** `panic=5` reboots it.

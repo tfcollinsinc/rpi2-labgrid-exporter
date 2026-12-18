@@ -2,7 +2,7 @@
 Description=Trial-boot deadline for a newly installed slot
 
 [Timer]
-OnBootSec=10min
+OnBootSec=5min
 AccuracySec=10s
 
 [Install]

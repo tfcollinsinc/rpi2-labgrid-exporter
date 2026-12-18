@@ -91,8 +91,13 @@ o=$(openFPGALoader --scan-usb 2>&1); r=$?
 [ $r -lt 126 ]; c jtag-tool $? "openFPGALoader --scan-usb exit $r, $(echo "$o" | grep -c -i -E 'ftdi|digilent|0403:') probe line(s)"
 w=$(systemctl show -P RuntimeWatchdogUSec)
 [ -e /dev/watchdog0 ] && [ -n "$w" ] && [ "$w" != 0 ] && [ "$w" != infinity ]; c watchdog $? "RuntimeWatchdog=$w"
-o=$(rauc status --detailed --output-format=json | python3 -c 'import json, sys
-d = json.load(sys.stdin)
+o=$(rauc status --detailed --output-format=json 2>&1 | python3 -c 'import json, sys
+text = sys.stdin.read()
+try:
+    d = json.loads(text[text.index("{"):])
+except ValueError:
+    print("rauc status JSON unavailable:", text.strip().splitlines()[-1] if text.strip() else "no output")
+    sys.exit()
 for s in d["slots"]:
     for v in s.values():
         if v.get("bootname") and v["bootname"] != d["booted"]:
