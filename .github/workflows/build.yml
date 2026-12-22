@@ -59,8 +59,15 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /mnt/work/dl
-          key: br-dl-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**') }}
+          key: br-dl-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**', 'br2-external/board/rpi2-lg/linux.fragment', 'br2-external/board/rpi2-lg/uboot.fragment') }}
           restore-keys: br-dl-
+
+      - name: Cache compiler (ccache)
+        uses: actions/cache@v6
+        with:
+          path: /mnt/work/ccache
+          key: br-ccache-${{ runner.os }}-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**', 'br2-external/board/rpi2-lg/linux.fragment', 'br2-external/board/rpi2-lg/uboot.fragment') }}
+          restore-keys: br-ccache-${{ runner.os }}-
 
       # main and v* tags are signed with the RAUC_CERT / RAUC_KEY secrets
       # (PEM), so every image they produce accepts every later one. PR builds

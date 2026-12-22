@@ -2,13 +2,16 @@
 # to keep the ~10 GB of build dirs elsewhere.
 -include local.mk
 BUILDROOT_VERSION ?= 2025.02.9
-WORK      ?= $(CURDIR)/.cache
-BR        ?= $(WORK)/buildroot
-O         ?= $(WORK)/output
+WORK        ?= $(CURDIR)/.cache
+BR          ?= $(WORK)/buildroot
+O           ?= $(WORK)/output
 export BR2_DL_DIR ?= $(WORK)/dl
-EXT       := $(CURDIR)/br2-external
-BRMAKE    = $(MAKE) -C $(BR) O=$(O) BR2_EXTERNAL=$(EXT)
-JOBS      ?= 12
+CCACHE_DIR  ?= $(WORK)/ccache
+export BR2_CCACHE_DIR = $(CCACHE_DIR)
+export CCACHE_COMPILERCHECK ?= content
+EXT         := $(CURDIR)/br2-external
+BRMAKE      = $(MAKE) -C $(BR) O=$(O) BR2_EXTERNAL=$(EXT)
+JOBS        ?= 12
 
 .PHONY: all buildroot config build menuconfig savedefconfig clean sizes
 
