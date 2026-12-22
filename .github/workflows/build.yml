@@ -40,6 +40,8 @@ jobs:
       # Explicit CCACHE_DIR to match Makefile's BR2_CCACHE_DIR export.
       # Buildroot's BR2_CCACHE=y will build host-ccache and use this directory.
       CCACHE_DIR: /mnt/work/ccache
+      # Cap ccache size at 3G every run; overrides BR2_CCACHE_INITIAL_SETUP on fresh configs.
+      CCACHE_MAXSIZE: 3G
     steps:
       - uses: actions/checkout@v7
         with:
@@ -69,14 +71,12 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /mnt/work/ccache
-          # Qualified cache key: Buildroot version + toolchain identity + runner OS + content hash.
-          # Ensures stale/mismatched caches never restore: a Buildroot or toolchain bump
-          # invalidates the entire cache (intentional; safer than partial hits).
-          key: br-ccache-2025.02.9-bootlin-armv7-eabihf-bleeding-${{ runner.os }}-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**', 'br2-external/board/rpi2-lg/linux.fragment', 'br2-external/board/rpi2-lg/uboot.fragment') }}
-          # Narrow restore-keys to avoid cross-version/cross-toolchain contamination.
-          # Only restore if OS matches; different Buildroot versions will get cache miss (correct).
-          restore-keys: |
-            br-ccache-2025.02.9-bootlin-armv7-eabihf-bleeding-${{ runner.os }}-
+          # Qualified exact-key-only cache: Buildroot version + toolchain + runner identity + file content hash.
+          # Buildroot version and toolchain are hardcoded (would require new key on upgrade).
+          # Content hash includes Makefile (Buildroot version), defconfig, patches, kernel/u-boot fragments.
+          # runner.arch (amd64 on ubuntu-24.04) + runner.os guard against compiler/image drift.
+          # No restore-keys: stale prefix restores are forbidden; ensures correctness over warm-hit frequency.
+          key: br-ccache-2025.02.9-bootlin-armv7-eabihf-bleeding-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**', 'br2-external/board/rpi2-lg/linux.fragment', 'br2-external/board/rpi2-lg/uboot.fragment') }}
 
       # main and v* tags are signed with the RAUC_CERT / RAUC_KEY secrets
       # (PEM), so every image they produce accepts every later one. PR builds
@@ -98,7 +98,27 @@ jobs:
           (umask 077; printf '%s\n' "$RAUC_KEY" > "$d/key.pem")
           echo "LG_RAUC_KEY_DIR=$d" >> "$GITHUB_ENV"
 
+      - name: Pre-build disk check
+        run: |
+          echo "=== /mnt free space before build ==="
+          free_1k_blocks=$(df -Pk /mnt | awk 'NR==2 {print $4}')
+          free_mb=$((free_1k_blocks / 1024))
+          echo "Free space: ${free_mb}MB"
+          # Buildroot cold build requires ~10 GB; fail if less than 15 GB free for safety margin.
+          if [ "$free_mb" -lt 15360 ]; then
+            echo "::error::/mnt free space ${free_mb}MB below 15GB threshold; build will likely fail."
+            exit 1
+          fi
+
+      - name: Configure ccache statslog
+        run: |
+          # CCACHE_STATSLOG must be set before Build runs so ccache logs stats during compilation.
+          # Statslog path is outside CCACHE_DIR (not cached), so each run has fresh per-run evidence:
+          # cold run = all misses, warm run = all hits.
+          echo "CCACHE_STATSLOG=$WORK/ccache_statslog.txt" >> "$GITHUB_ENV"
+
       - name: Build
+        id: build
         run: make JOBS="$(nproc)"
 
       - name: Sizes
@@ -108,23 +128,43 @@ jobs:
         if: always()
         run: |
           echo "=== ccache statistics ==="
+          # Locate ccache: prefer output/host/bin, fall back to per-package location
+          # (BR2_PER_PACKAGE_DIRECTORIES=y relocates host tools).
           if [ -x "$WORK/output/host/bin/ccache" ]; then
-            "$WORK/output/host/bin/ccache" -s
+            ccache_bin="$WORK/output/host/bin/ccache"
+          elif [ -x "$WORK/output/per-package/host-ccache/host/bin/ccache" ]; then
+            ccache_bin="$WORK/output/per-package/host-ccache/host/bin/ccache"
           else
-            echo "(ccache not built, likely due to build failure)"
+            echo "(ccache binary not found; build likely failed before ccache was built)"
+            ccache_bin=""
           fi
-          echo ""
-          echo "=== /mnt disk usage ==="
-          df -h /mnt
 
-          # Disk guard: fail if /mnt has less than 500MB free
-          # (cache save/restore needs breathing room).
-          # df output is in 1K-blocks; convert to MB for comparison.
-          free_1k_blocks=$(df /mnt | awk 'NR==2 {print $4}')
+          if [ -n "$ccache_bin" ]; then
+            # Build is done; show ccache cumulative stats and per-run deltas from statslog.
+            echo "Cumulative ccache stats:"
+            "$ccache_bin" -s
+            if [ -f "$CCACHE_STATSLOG" ]; then
+              echo ""
+              echo "Detailed log:"
+              "$ccache_bin" --show-log-stats || echo "(--show-log-stats not supported; cumulative stats above)"
+            fi
+          fi
+
+          echo ""
+          echo "=== /mnt disk usage (portable df output) ==="
+          df -Pk /mnt
+
+          # Post-build disk guard: warn if /mnt is running low, but only fail if Build succeeded.
+          # Use portable df -Pk output (1K-blocks, single line).
+          free_1k_blocks=$(df -Pk /mnt | awk 'NR==2 {print $4}')
           free_mb=$((free_1k_blocks / 1024))
           if [ "$free_mb" -lt 500 ]; then
-            echo "::error::Disk /mnt low: ${free_mb}MB free (threshold 500MB). Cannot safely complete build."
-            exit 1
+            if [ "${{ steps.build.outcome }}" = "success" ]; then
+              echo "::error::Disk /mnt low: ${free_mb}MB free (threshold 500MB). Cannot safely save cache."
+              exit 1
+            else
+              echo "::warning::Disk /mnt low: ${free_mb}MB; build already failed."
+            fi
           fi
 
       - name: Remove signing key
