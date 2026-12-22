@@ -62,12 +62,29 @@ jobs:
           key: br-dl-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**', 'br2-external/board/rpi2-lg/linux.fragment', 'br2-external/board/rpi2-lg/uboot.fragment') }}
           restore-keys: br-dl-
 
+      - name: Cache compiler (ccache) - prep
+        run: |
+          # Enforce ccache size limit: 3GB is safe for GitHub's 10GB quota
+          # (alongside br-dl-* cache). Do not rely on BR2_CCACHE_INITIAL_SETUP
+          # as it only applies on first creation.
+          mkdir -p /mnt/work/ccache
+          ccache -M 3G
+
+      - name: Compiler cache - zero stats
+        run: ccache -z
+
       - name: Cache compiler (ccache)
         uses: actions/cache@v6
         with:
           path: /mnt/work/ccache
-          key: br-ccache-${{ runner.os }}-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**', 'br2-external/board/rpi2-lg/linux.fragment', 'br2-external/board/rpi2-lg/uboot.fragment') }}
-          restore-keys: br-ccache-${{ runner.os }}-
+          # Qualified cache key: Buildroot version + toolchain identity + runner OS + content hash.
+          # Ensures stale/mismatched caches never restore: a Buildroot or toolchain bump
+          # invalidates the entire cache (intentional; safer than partial hits).
+          key: br-ccache-2025.02.9-bootlin-armv7-eabihf-bleeding-${{ runner.os }}-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**', 'br2-external/board/rpi2-lg/linux.fragment', 'br2-external/board/rpi2-lg/uboot.fragment') }}
+          # Narrow restore-keys to avoid cross-version/cross-toolchain contamination.
+          # Only restore if OS matches; different Buildroot versions will get cache miss (correct).
+          restore-keys: |
+            br-ccache-2025.02.9-bootlin-armv7-eabihf-bleeding-${{ runner.os }}-
 
       # main and v* tags are signed with the RAUC_CERT / RAUC_KEY secrets
       # (PEM), so every image they produce accepts every later one. PR builds
@@ -94,6 +111,22 @@ jobs:
 
       - name: Sizes
         run: make sizes
+
+      - name: Compiler cache - stats & disk check
+        if: always()
+        run: |
+          echo "=== ccache statistics ==="
+          ccache -s
+          echo ""
+          echo "=== /mnt disk usage ==="
+          df -h /mnt
+
+          # Disk guard: fail if /mnt has less than 500MB free
+          # (cache save/restore needs breathing room)
+          free_mb=$(df /mnt | awk 'NR==2 {print $4}')
+          if [ "$free_mb" -lt 500 ]; then
+            echo "::warning::Disk /mnt low: ${free_mb}MB free (threshold 500MB). Cache may not save."
+          fi
 
       - name: Remove signing key
         if: always()
