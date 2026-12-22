@@ -11,7 +11,7 @@ BR2_REPRODUCIBLE=y
 BR2_PER_PACKAGE_DIRECTORIES=y
 BR2_CCACHE=y
 BR2_CCACHE_USE_BASEDIR=y
-BR2_CCACHE_INITIAL_SETUP="--max-size=15G --max-files=0"
+BR2_CCACHE_INITIAL_SETUP="--max-size=5G --max-files=0"
 
 # System: systemd, read-only root, volatile /var
 BR2_TARGET_GENERIC_HOSTNAME="rpi-lg"

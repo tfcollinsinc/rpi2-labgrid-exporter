@@ -37,6 +37,9 @@ jobs:
     env:
       # The build needs ~10 GB; the runner's /mnt disk has far more room than /.
       WORK: /mnt/work
+      # Explicit CCACHE_DIR to match Makefile's BR2_CCACHE_DIR export.
+      # Buildroot's BR2_CCACHE=y will build host-ccache and use this directory.
+      CCACHE_DIR: /mnt/work/ccache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -61,17 +64,6 @@ jobs:
           path: /mnt/work/dl
           key: br-dl-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**', 'br2-external/board/rpi2-lg/linux.fragment', 'br2-external/board/rpi2-lg/uboot.fragment') }}
           restore-keys: br-dl-
-
-      - name: Cache compiler (ccache) - prep
-        run: |
-          # Enforce ccache size limit: 3GB is safe for GitHub's 10GB quota
-          # (alongside br-dl-* cache). Do not rely on BR2_CCACHE_INITIAL_SETUP
-          # as it only applies on first creation.
-          mkdir -p /mnt/work/ccache
-          ccache -M 3G
-
-      - name: Compiler cache - zero stats
-        run: ccache -z
 
       - name: Cache compiler (ccache)
         uses: actions/cache@v6
@@ -116,16 +108,23 @@ jobs:
         if: always()
         run: |
           echo "=== ccache statistics ==="
-          ccache -s
+          if [ -x "$WORK/output/host/bin/ccache" ]; then
+            "$WORK/output/host/bin/ccache" -s
+          else
+            echo "(ccache not built, likely due to build failure)"
+          fi
           echo ""
           echo "=== /mnt disk usage ==="
           df -h /mnt
 
           # Disk guard: fail if /mnt has less than 500MB free
-          # (cache save/restore needs breathing room)
-          free_mb=$(df /mnt | awk 'NR==2 {print $4}')
+          # (cache save/restore needs breathing room).
+          # df output is in 1K-blocks; convert to MB for comparison.
+          free_1k_blocks=$(df /mnt | awk 'NR==2 {print $4}')
+          free_mb=$((free_1k_blocks / 1024))
           if [ "$free_mb" -lt 500 ]; then
-            echo "::warning::Disk /mnt low: ${free_mb}MB free (threshold 500MB). Cache may not save."
+            echo "::error::Disk /mnt low: ${free_mb}MB free (threshold 500MB). Cannot safely complete build."
+            exit 1
           fi
 
       - name: Remove signing key
