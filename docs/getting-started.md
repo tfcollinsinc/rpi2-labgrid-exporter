@@ -88,6 +88,7 @@ Each Pi gets its configuration from a seed folder. Start from
 | `LG_UPDATE_URL`, `LG_UPDATE_CHANNEL` | update server and channel (`<url>/<channel>.json`); empty turns updates off |
 | `LOKI_HOST`, `LOKI_PORT` | Loki endpoint for journal shipping; empty turns it off |
 | `LG_WEBUI_PASSWORD` | password for changes in the [web UI](webui.md); empty makes the web UI read-only |
+| `LG_ROOT_PASSWORD` | root password for the HDMI and serial [consoles](#console). Default: `analog` |
 
 !!! tip
     Point new Pis at a **test** coordinator until they have been checked out.
@@ -114,6 +115,24 @@ On first boot:
    `LG_DEPLOY_API`, if it is set.
 5. **Confirm the slot:** `lg-mark-good` marks the slot good once the network and
    sshd are healthy.
+
+## Console
+
+For debugging, plug in an HDMI monitor and a USB keyboard. The screen shows the hostname,
+IP address, image version, boot slot, coordinator and boards above a login prompt. The
+same prompt is on the serial console (GPIO14/15, 115200 baud).
+
+Log in as `root` with the password `analog`, or the one set as `LG_ROOT_PASSWORD` in
+`site.env`. ssh accepts keys only, whatever the password.
+
+!!! warning
+    `analog` is a public default. Set `LG_ROOT_PASSWORD` if people you don't trust can
+    reach the Pi.
+
+!!! note
+    On cards flashed with v0.1.0 or older, a monitor plugged in after boot may stay blank.
+    Updates don't touch the boot partition, so add `hdmi_force_hotplug=1` to
+    `/boot/firmware/config.txt` and reboot.
 
 ## Changing config later
 

@@ -33,6 +33,9 @@ echo "$H" > /run/lg-hostname
 [ -f $D/ssh/ssh_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N '' -f $D/ssh/ssh_host_ed25519_key
 [ -f $D/etc/labgrid/authorized_keys ] && install -m 0600 $D/etc/labgrid/authorized_keys /run/lg-authorized_keys
 
+# console password (LG_ROOT_PASSWORD); must never hold up ssh or the exporters
+/usr/libexec/lg/lg-rootpw || :
+
 # 4. per-DUT udev rules (stable /dev/lg/* names) and DUT-side network
 mkdir -p /run/udev/rules.d /run/systemd/network
 cp $D/etc/labgrid/*.rules /run/udev/rules.d/ 2>/dev/null && {
@@ -55,4 +58,7 @@ for f in $D/var/lib/labgrid/*.yaml; do
 	[ -f "$f" ] || continue
 	systemctl start --no-block "labgrid-exporter@$(basename "$f" .yaml).service"
 done
+
+# 7. site lines of the console status screen (HDMI and serial)
+/usr/libexec/lg/lg-issue || :
 exit 0

@@ -1,0 +1,25 @@
+#!/bin/sh
+# Site-specific lines of the console status screen. /etc/issue holds the rest
+# (agetty fills in hostname, address and version, and redraws when the address
+# changes) and includes this file through /etc/issue.d/lg.issue.
+set -u
+R=${LG_ROOT:-}
+LG_COORDINATOR=
+[ -f "$R/data/etc/labgrid/site.env" ] && . "$R/data/etc/labgrid/site.env"
+
+SLOT=$(sed -n 's/.*rauc\.slot=\([^ ]*\).*/\1/p' "$R/proc/cmdline")
+BOARDS=
+for f in "$R"/data/var/lib/labgrid/*.yaml; do
+	[ -f "$f" ] && BOARDS="$BOARDS $(basename "$f" .yaml)"
+done
+
+# agetty expands backslashes; cut keeps the screen inside 80 columns
+line() { printf '  %-12s %s\n' "$1" "$2" | tr -d '\\' | cut -c1-78; }
+{
+	line "Boot slot" "${SLOT:-unknown}"
+	line Coordinator "${LG_COORDINATOR:-not set}"
+	BOARDS=${BOARDS# }
+	line Boards "${BOARDS:-none}"
+	echo
+} > "$R/run/lg-issue.tmp.$$" && mv "$R/run/lg-issue.tmp.$$" "$R/run/lg-issue"
+agetty --reload 2>/dev/null || :

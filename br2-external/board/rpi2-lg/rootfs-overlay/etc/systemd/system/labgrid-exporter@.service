@@ -12,6 +12,8 @@ PartOf=labgrid-exporter.target
 EnvironmentFile=/etc/labgrid/site.env
 EnvironmentFile=-/etc/labgrid/%i.env
 ExecStart=/usr/libexec/lg/run-exporter %i
+# a new board shows up on the console status screen
+ExecStartPost=-/usr/libexec/lg/lg-issue
 Restart=always
 RestartSec=5
 # ser2net children inherit; keep them in the unit's cgroup

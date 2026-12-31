@@ -81,7 +81,13 @@ Measure on hardware with `systemd-analyze` plus a coordinator timestamp.
   therefore pull in `systemd-time-wait-sync` and order after `time-sync.target`. The exporter
   does not wait, because the coordinator's gRPC link is plaintext.
 - **Logging:** volatile journald plus fluent-bit (systemd input → Loki), enabled only when
-  `LOKI_HOST` is set. The serial getty on ttyAMA0 is kept for bench debugging.
+  `LOKI_HOST` is set.
+- **Consoles:** login prompts on HDMI (`getty@tty1`) and serial (`ttyAMA0`) for bench debugging.
+  - Buildroot enables a getty only on `BR2_TARGET_GENERIC_GETTY_PORT` (serial), so the overlay enables tty1.
+  - `/etc/issue` is the status screen. agetty fills in hostname, address and version, and redraws
+    when the address changes. `lg-issue` adds the slot, coordinator and boards through `/run/lg-issue`.
+  - The root password is `analog` unless `site.env` sets `LG_ROOT_PASSWORD`. `lg-rootpw` then
+    bind-mounts a modified copy of `shadow` from `/run`, because the root filesystem is read-only.
 - **Web UI (`lg-webui`):** a socket-activated page on port 80 for status, logs, config
   edits and actions (restart, update, reboot). It is stdlib Python plus jinja2/pyyaml,
   which labgrid already pulls in. See [Web UI](webui.md).

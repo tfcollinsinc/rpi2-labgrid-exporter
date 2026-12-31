@@ -23,6 +23,7 @@ then checks:
 | `modules` | `dm_verity` (needed by RAUC) and the USB serial, storage and `sg` drivers can load |
 | `rollback-slot` | the previous slot is still marked good, so it can be rolled back to |
 | `busy-hook` | `lg-busy` runs |
+| `console` | the HDMI login prompt (`getty@tty1`) is running |
 
 The job summary shows each result. Journals and `rauc status` from the Pi are uploaded as
 the `device-test-logs-<sha>` artifact.

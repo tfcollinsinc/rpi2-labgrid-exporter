@@ -9,6 +9,8 @@ disable_splash=1
 boot_delay=0
 # PL011 on GPIO14/15 for a bench debug console (U-Boot + kernel + getty)
 enable_uart=1
+# HDMI output even when the monitor is plugged in after boot (debug console)
+hdmi_force_hotplug=1
 dtparam=audio=off
 # Let the CPU run at max clock while the exporter starts (thermally fine on 2B)
 initial_turbo=30

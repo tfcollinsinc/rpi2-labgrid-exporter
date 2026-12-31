@@ -15,7 +15,9 @@ BR2_CCACHE_INITIAL_SETUP="--max-size=3G --max-files=0"
 
 # System: systemd, read-only root, volatile /var
 BR2_TARGET_GENERIC_HOSTNAME="rpi-lg"
-BR2_TARGET_GENERIC_ISSUE="rpi2 labgrid exporter"
+# Console login (HDMI and serial) only, ssh is key-only. LG_ROOT_PASSWORD in
+# site.env overrides it per Pi. The login screen is /etc/issue in the overlay.
+BR2_TARGET_GENERIC_ROOT_PASSWD="analog"
 BR2_INIT_SYSTEMD=y
 # BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
 BR2_INIT_SYSTEMD_VAR_FACTORY=y

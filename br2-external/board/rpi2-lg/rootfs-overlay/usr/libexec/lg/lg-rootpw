@@ -1,0 +1,24 @@
+#!/bin/sh
+# Console password for root: LG_ROOT_PASSWORD from site.env, else the one built
+# into the image. The root filesystem is read-only, so an override is a copy of
+# shadow in /run, bind-mounted over /etc/shadow. ssh stays key-only either way.
+set -u
+R=${LG_ROOT:-}
+LG_ROOT_PASSWORD=
+[ -f "$R/data/etc/labgrid/site.env" ] && . "$R/data/etc/labgrid/site.env"
+
+# back to the built-in file first: lg-site re-runs, and the key may be gone
+umount -l "$R/etc/shadow" 2>/dev/null
+[ -n "$LG_ROOT_PASSWORD" ] || exit 0
+
+HASH=$(printf '%s\n' "$LG_ROOT_PASSWORD" | mkpasswd -m sha512 -P 0)
+# never install an empty or locked hash: sshd refuses keys for a locked root
+case "$HASH" in
+	'$6$'*) ;;
+	*) echo "lg-rootpw: hashing failed, keeping the built-in password" >&2; exit 1 ;;
+esac
+umask 077
+rm -f "$R/run/lg-shadow"
+HASH=$HASH awk -F: 'BEGIN { OFS = ":" } $1 == "root" { $2 = ENVIRON["HASH"] } { print }' \
+	"$R/etc/shadow" > "$R/run/lg-shadow" && [ -s "$R/run/lg-shadow" ] &&
+	mount --bind "$R/run/lg-shadow" "$R/etc/shadow"
