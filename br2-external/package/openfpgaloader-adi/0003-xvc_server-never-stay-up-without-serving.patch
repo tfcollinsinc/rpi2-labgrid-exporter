@@ -1,0 +1,274 @@
+From: rpi2-labgrid-exporter
+Subject: [PATCH] xvc_server: never stay up without serving
+
+Run as a service, the XVC server could stay alive with a dead listener
+thread, or keep answering without a cable:
+
+- A client that died with a reply unread (ECONNRESET) stopped the listener
+  thread, while the main thread kept waiting in getchar(). Drop only that
+  client.
+- Bind errors and failed transfers were ignored; clients then got zeros as
+  TDO. Stop and exit with an error instead.
+- An unplugged cable was not noticed while idle. Ask the chip for its status
+  every idle second.
+- A closed stdin counted as "press to quit", so the server stopped at once
+  under systemd. Ignore end of file.
+- A client host that lost power blocked the server forever. Enable TCP
+  keepalive (about 25 s).
+- A shift length close to 2^32 passed the size check and crashed the server.
+
+Also limit the writeTMSTDI() batches to one USB packet, which fits the small
+FIFOs of full speed chips such as the FT2232C.
+
+Upstream: not submitted
+---
+--- a/src/ftdiJtagMPSSE.cpp
++++ b/src/ftdiJtagMPSSE.cpp
+@@ -64,6 +64,12 @@
+ 			"Loopback failed, expect problems on later runs %d\n", read);
+ }
+ 
++bool FtdiJtagMPSSE::isConnected()
++{
++	unsigned short status;
++	return ftdi_poll_modem_status(_ftdi, &status) >= 0;
++}
++
+ void FtdiJtagMPSSE::init_internal(const mpsse_bit_config &cable)
+ {
+ 	display("iProduct : %s\n", _iproduct);
+@@ -388,7 +394,9 @@
+ 	std::vector<segment> segs;
+ 	std::vector<uint8_t> buf;
+ 	uint32_t rx_len = 0;
+-	const uint32_t max_rx = 512;  // must stay below the FTDI RX FIFO size
++	// one USB packet: 512 bytes on high speed chips, 64 on full speed ones.
++	// Must stay below the RX FIFO size.
++	const uint32_t max_rx = _buffer_size;
+ 
+ 	auto get = [](const uint8_t *b, uint32_t p) -> uint8_t {
+ 		return (b[p >> 3] >> (p & 0x07)) & 0x01;
+--- a/src/ftdiJtagMPSSE.hpp
++++ b/src/ftdiJtagMPSSE.hpp
+@@ -78,6 +78,10 @@
+ 	bool writeTMSTDI(const uint8_t *tms, const uint8_t *tdi, uint8_t *tdo,
+ 		uint32_t len) override;
+ 	/*!
++	 * \brief ask the chip for its status, to detect an unplugged cable
++	 */
++	bool isConnected() override;
++	/*!
+ 	 * \brief return internal buffer size (in byte).
+ 	 * \return _buffer_size -3 for mpsse cmd + size, -1 for potential SEND_IMMEDIATE
+ 	 */
+--- a/src/jtagInterface.hpp
++++ b/src/jtagInterface.hpp
+@@ -117,6 +117,12 @@
+ 	 */
+ 	virtual int flush() = 0;
+ 
++	/*!
++	 * \brief check if the cable still answers
++	 * \return false when the cable is gone
++	 */
++	virtual bool isConnected() { return true; }
++
+  protected:
+ 	uint32_t _clkHZ; /*!< current clk frequency */
+ };
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -705,12 +705,15 @@
+ 				args.usb_serial_num, args.freq, args.verbose, args.ip_adr,
+ 				args.invert_read_edge, args.probe_firmware);
+ 		/* create connection */
+-		xvc->open_connection();
++		bool ok = xvc->open_connection();
+ 		/* start loop */
+-		xvc->listen_loop();
++		if (ok)
++			ok = xvc->listen_loop();
+ 		/* close connection */
+ 		xvc->close_connection();
+ 		delete xvc;
++		if (!ok)
++			return EXIT_FAILURE;
+ 	} catch (std::exception &e) {
+ 		printError("XVC_server failed with " + std::string(e.what()));
+ 		return EXIT_FAILURE;
+--- a/src/xvc_server.cpp
++++ b/src/xvc_server.cpp
+@@ -8,6 +8,7 @@
+ #include <arpa/inet.h>
+ #include <sys/socket.h>
+ #include <errno.h>
++#include <poll.h>
+ #include <netinet/tcp.h>
+ #include <unistd.h>
+ 
+@@ -28,7 +29,7 @@
+ 	const std::string & ip_adr, const bool invert_read_edge,
+ 	const std::string & firmware_path):_verbose(verbose > 1),
+ 			_jtag(NULL), _port(port), _sock(-1),
+-			_is_stopped(false), _must_stop(false),
++			_is_stopped(false), _must_stop(false), _failed(false),
+ 			_buffer_size(1048576), _state(Jtag::RUN_TEST_IDLE)
+ {
+ 	(void)pin_conf;
+@@ -164,9 +165,13 @@
+ 			struct timeval tv;
+ 			tv.tv_sec = 1;
+ 			tv.tv_usec = 0;
+-			if (select(maxfd + 1, &read, 0, &except, &tv) < 0) {
+-				printError("select");
+-				break;
++			int nb = select(maxfd + 1, &read, 0, &except, &tv);
++			if (nb < 0)
++				throw std::runtime_error("select");
++			if (nb == 0) {
++				if (!_jtag->isConnected())
++					throw std::runtime_error("cable disconnected");
++				continue;
+ 			}
+ 
+ 			for (fd = 0; fd <= maxfd; ++fd) {
+@@ -188,6 +193,12 @@
+ 									TCP_NODELAY, (char *)&flag, sizeof(int));
+ 							if (optResult < 0)
+ 								throw std::runtime_error("TCP_NODELAY error");
++							// drop clients whose host died without closing
++							int idle = 10, intvl = 5, cnt = 3;
++							setsockopt(newfd, SOL_SOCKET, SO_KEEPALIVE, &flag, sizeof(int));
++							setsockopt(newfd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(int));
++							setsockopt(newfd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(int));
++							setsockopt(newfd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(int));
+ 							if (newfd > maxfd) {
+ 								maxfd = newfd;
+ 							}
+@@ -199,8 +210,8 @@
+ 							printInfo("connection closed - fd " + std::to_string(fd));
+ 							close(fd);
+ 							FD_CLR(fd, &conn);
+-							if (ret == 3)
+-								throw std::runtime_error("communication failure");
++							if (ret == 4)
++								throw std::runtime_error("cable failure");
+ 						}
+ 					}
+ 				} else if (FD_ISSET(fd, &except)) {
+@@ -214,6 +225,7 @@
+ 		}
+ 	} catch (const std::runtime_error& e) {
+ 		std::cerr << "thread exiting with error: " << e.what() << std::endl;
++		_failed = true;
+ 	}
+ 	_is_stopped = true;
+ }
+@@ -222,16 +234,24 @@
+ {
+ 	_is_stopped = false;
+ 	_must_stop = false;
++	_failed = false;
+ 	_thread = new std::thread(&XVC_server::thread_listen, this);
+ 	printInfo("Press to quit");
+-	getchar();
++	// a closed stdin (service, background job) is not a request to quit
++	struct pollfd in = {STDIN_FILENO, POLLIN, 0};
++	while (!_is_stopped) {
++		if (poll(&in, 1, 200) > 0) {
++			if (getchar() != EOF)
++				break;
++			in.fd = -1;
++		}
++	}
+ 	_must_stop = true;
+-	close_connection();
+-	while (!_is_stopped){}
+ 	_thread->join();
+ 	delete _thread;
++	close_connection();
+ 
+-	return true;
++	return !_failed;
+ }
+ 
+ int XVC_server::sread(int fd, void *target, int len)
+@@ -274,7 +294,7 @@
+ 				return ret;
+ 			snprintf(xvcInfo, sizeof(xvcInfo),
+ 				"xvcServer_v1.0:%u\n", _buffer_size);
+-			if (send(fd, xvcInfo, strlen(xvcInfo), 0) !=
++			if (send(fd, xvcInfo, strlen(xvcInfo), MSG_NOSIGNAL) !=
+ 				(ssize_t) strlen(xvcInfo)) {
+ 				perror("write");
+ 				return 1;
+@@ -290,7 +310,7 @@
+ 			if ((ret = sread(fd, cmd, 9)) != 1)
+ 				return ret;
+ 			memcpy(_result, cmd + 5, 4);
+-			if (write(fd, _result, 4) != 4) {
++			if (send(fd, _result, 4, MSG_NOSIGNAL) != 4) {
+ 				printError("write");
+ 				return 1;
+ 			}
+@@ -342,12 +362,12 @@
+ 		}
+ 
+ 		/* 2. convert len (in bits) to nr_bytes (in bytes) */
+-		nr_bytes = (len + 7) / 8;
+-		/* check buffer size */
+-		if (nr_bytes * 2 > _buffer_size) {
++		/* check buffer size (before rounding up: len may be close to 2^32) */
++		if (len > _buffer_size / 2 * 8) {
+ 			printError("buffer size exceeded");
+ 			return 1;
+ 		}
++		nr_bytes = (len + 7) / 8;
+ 
+ 		/* 3. receive 2 x nr_bytes (TMS + TDI) */
+ 		if ((ret = sread(fd, _tmstdi, nr_bytes * 2)) != 1) {
+@@ -371,11 +391,12 @@
+ 				(_state == Jtag::EXIT1_DR && len == 4 && _tmstdi[0] == 0x6b))) {
+ 			// update state using tms sequence
+ 			set_state(_tmstdi, len);
+-			_jtag->writeTMSTDI(_tmstdi, _tmstdi + nr_bytes, _result, len);
++			if (!_jtag->writeTMSTDI(_tmstdi, _tmstdi + nr_bytes, _result, len))
++				return 4;
+ 		}
+ 
+ 		/* send received TDO sequence */
+-		if (send(fd, _result, nr_bytes, 0) != nr_bytes) {
++		if (send(fd, _result, nr_bytes, MSG_NOSIGNAL) != nr_bytes) {
+ 			printError("write");
+ 			return 1;
+ 		}
+--- a/src/xvc_server.hpp
++++ b/src/xvc_server.hpp
+@@ -37,7 +37,7 @@
+ 		bool close_connection();
+ 		/*!
+ 		 * \brief start server loop
+-		 * \return true when success, false otherwise
++		 * \return true when stopped by the user, false when the server failed
+ 		 */
+ 		bool listen_loop();
+ 
+@@ -61,8 +61,8 @@
+ 		void thread_listen();
+ 		/*!
+ 		 * \brief parser and dispatcher for XVC transactions
+-		 * \return 2 when connection is closed, 1 when transactions fails,
+-		 *         0 otherwise
++		 * \return 4 when the cable fails, 3 when the read fails, 2 when
++		 *         connection is closed, 1 when transactions fails, 0 otherwise
+ 		 */
+ 		int handle_data(int fd);
+ 		/*!
+@@ -82,6 +82,7 @@
+ 		std::thread *_thread;  /*!< connection thread */
+ 		volatile bool _is_stopped;      /*!< true when thread is stopped */
+ 		volatile bool _must_stop;       /*!< true to stop thread */
++		volatile bool _failed;          /*!< true when thread stopped on error */
+ 		uint32_t _buffer_size; /*!< buffer max capacity TDI+TMS */
+ 		uint8_t *_tmstdi;      /*!< TDI/TMS from client */
+ 		uint8_t *_result;      /*!< buffer for server -> client */
