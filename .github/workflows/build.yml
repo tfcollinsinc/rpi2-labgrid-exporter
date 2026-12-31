@@ -75,8 +75,12 @@ jobs:
           # Buildroot version and toolchain are hardcoded (would require new key on upgrade).
           # Content hash includes Makefile (Buildroot version), defconfig, patches, kernel/u-boot fragments.
           # runner.arch (amd64 on ubuntu-24.04) + runner.os guard against compiler/image drift.
-          # No restore-keys: stale prefix restores are forbidden; ensures correctness over warm-hit frequency.
+          # restore-keys falls back to the newest cache for the same Buildroot version, toolchain and runner.
+          # That is safe: ccache hashes the compiler (CCACHE_COMPILERCHECK=content), flags and sources,
+          # so an old entry is only used for an identical compile. Without it, any package, patch or
+          # defconfig change starts from an empty cache.
           key: br-ccache-2025.02.9-bootlin-armv7-eabihf-bleeding-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'br2-external/configs/*', 'br2-external/package/**', 'br2-external/board/rpi2-lg/patches/**', 'br2-external/board/rpi2-lg/linux.fragment', 'br2-external/board/rpi2-lg/uboot.fragment') }}
+          restore-keys: br-ccache-2025.02.9-bootlin-armv7-eabihf-bleeding-${{ runner.os }}-${{ runner.arch }}-
 
       # main and v* tags are signed with the RAUC_CERT / RAUC_KEY secrets
       # (PEM), so every image they produce accepts every later one. PR builds
@@ -123,6 +127,18 @@ jobs:
 
       - name: Sizes
         run: make sizes
+
+      # Steps overlap in a parallel build, so these are elapsed times, not CPU time.
+      - name: Slowest build steps
+        if: always()
+        run: |
+          log="$WORK/output/build/build-time.log"
+          [ -f "$log" ] || { echo "no $log"; exit 0; }
+          nproc
+          awk -F: '{ gsub(/ /, "") }
+            $2 == "start" { t[$3 ":" $4] = $1 }
+            $2 == "end" && ($3 ":" $4) in t { printf "%7.0f s  %s  %s\n", $1 - t[$3 ":" $4], $4, $3 }' "$log" |
+            sort -rn | sed -n 1,25p
 
       - name: Compiler cache - stats & disk check
         if: always()
