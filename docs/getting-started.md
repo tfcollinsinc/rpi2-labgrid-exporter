@@ -123,7 +123,8 @@ IP address, image version, boot slot, coordinator and boards above a login promp
 same prompt is on the serial console (GPIO14/15, 115200 baud).
 
 Log in as `root` with the password `analog`, or the one set as `LG_ROOT_PASSWORD` in
-`site.env`. ssh accepts keys only, whatever the password.
+`site.env`. Put the value in single quotes if it has spaces or symbols. ssh accepts keys
+only, whatever the password.
 
 !!! warning
     `analog` is a public default. Set `LG_ROOT_PASSWORD` if people you don't trust can

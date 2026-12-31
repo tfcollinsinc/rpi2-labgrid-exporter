@@ -75,7 +75,8 @@ try: print(urllib.request.urlopen("http://127.0.0.1" + sys.argv[1], timeout=20).
 except Exception as e: print(getattr(e, "code", type(e).__name__))' "$p")
   [ "$code" = 200 ]; c "web:$p" $? "GET $p -> $code"
 done
-. /etc/labgrid/site.env 2>/dev/null
+# not sourced: an odd password would abort the checks and trigger a rollback
+LG_COORDINATOR=$(sed -n 's/^LG_COORDINATOR=//p' /etc/labgrid/site.env 2>/dev/null | tr -d '"' | tr -d "'")
 n=0; bad=
 for y in /var/lib/labgrid/*.yaml; do
   [ -e "$y" ] || continue; b=$(basename "$y" .yaml); n=$((n+1))

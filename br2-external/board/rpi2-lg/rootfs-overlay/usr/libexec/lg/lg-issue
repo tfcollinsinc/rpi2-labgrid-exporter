@@ -4,8 +4,8 @@
 # changes) and includes this file through /etc/issue.d/lg.issue.
 set -u
 R=${LG_ROOT:-}
-LG_COORDINATOR=
-[ -f "$R/data/etc/labgrid/site.env" ] && . "$R/data/etc/labgrid/site.env"
+. "${0%/*}/site-env.sh"
+LG_COORDINATOR=$(site_env LG_COORDINATOR)
 
 SLOT=$(sed -n 's/.*rauc\.slot=\([^ ]*\).*/\1/p' "$R/proc/cmdline")
 BOARDS=

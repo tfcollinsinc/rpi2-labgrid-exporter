@@ -14,7 +14,9 @@ if [ -d "$SEED" ]; then
 fi
 [ -f $D/etc/labgrid/site.env ] || : > $D/etc/labgrid/site.env
 chmod 0600 $D/etc/labgrid/*.env 2>/dev/null
-. $D/etc/labgrid/site.env
+. /usr/libexec/lg/site-env.sh
+LG_HOSTNAME=$(site_env LG_HOSTNAME)
+LOKI_HOST=$(site_env LOKI_HOST)
 
 # 2. hostname: seed value, else rpi-lg-<last 3 MAC bytes>
 if [ -n "${LG_HOSTNAME:-}" ]; then

@@ -4,21 +4,28 @@
 # shadow in /run, bind-mounted over /etc/shadow. ssh stays key-only either way.
 set -u
 R=${LG_ROOT:-}
-LG_ROOT_PASSWORD=
-[ -f "$R/data/etc/labgrid/site.env" ] && . "$R/data/etc/labgrid/site.env"
+. "${0%/*}/site-env.sh"
+PW=$(site_env LG_ROOT_PASSWORD)
 
-# back to the built-in file first: lg-site re-runs, and the key may be gone
-umount -l "$R/etc/shadow" 2>/dev/null
-[ -n "$LG_ROOT_PASSWORD" ] || exit 0
+# Build the new file before dropping the current one, so that a failure on a
+# re-run keeps the password that was already active.
+NEW=$R/run/lg-shadow
+if [ -n "$PW" ]; then
+	HASH=$(printf '%s\n' "$PW" | mkpasswd -m sha512 -P 0)
+	# never install an empty or locked hash: sshd refuses keys for a locked root
+	case "$HASH" in
+		'$6$'*) ;;
+		*) echo "lg-rootpw: hashing failed, password unchanged" >&2; exit 1 ;;
+	esac
+	umask 077
+	rm -f "$NEW"
+	HASH=$HASH awk -F: 'BEGIN { OFS = ":" } $1 == "root" { $2 = ENVIRON["HASH"]; ok = 1 }
+		{ print } END { exit !ok }' "$R/etc/shadow" > "$NEW" || {
+		echo "lg-rootpw: cannot write $NEW, password unchanged" >&2; exit 1; }
+fi
 
-HASH=$(printf '%s\n' "$LG_ROOT_PASSWORD" | mkpasswd -m sha512 -P 0)
-# never install an empty or locked hash: sshd refuses keys for a locked root
-case "$HASH" in
-	'$6$'*) ;;
-	*) echo "lg-rootpw: hashing failed, keeping the built-in password" >&2; exit 1 ;;
-esac
-umask 077
-rm -f "$R/run/lg-shadow"
-HASH=$HASH awk -F: 'BEGIN { OFS = ":" } $1 == "root" { $2 = ENVIRON["HASH"] } { print }' \
-	"$R/etc/shadow" > "$R/run/lg-shadow" && [ -s "$R/run/lg-shadow" ] &&
-	mount --bind "$R/run/lg-shadow" "$R/etc/shadow"
+# never stack mounts: a buried one would come back when the key is removed
+while grep -q ' /etc/shadow ' "$R/proc/mounts"; do
+	umount -l "$R/etc/shadow" || { echo "lg-rootpw: cannot unmount the old override" >&2; exit 1; }
+done
+[ -z "$PW" ] || mount --bind "$NEW" "$R/etc/shadow"

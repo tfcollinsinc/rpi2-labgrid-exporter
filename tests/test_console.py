@@ -25,6 +25,7 @@ class ConsoleTest(unittest.TestCase):
         self.stub("mkpasswd", STUB + "read -r p; printf '$6$salt$%s/&\\n' \"$p\"\n")
         (self.root / "proc/cmdline").write_text("quiet rauc.slot=B panic=5\n")
         (self.root / "etc/shadow").write_text(SHADOW)
+        (self.root / "proc/mounts").write_text("/dev/root / ext4 ro 0 0\n")
 
     def stub(self, name, text):
         p = self.root / "bin" / name
@@ -84,14 +85,61 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(new.read_text(), SHADOW.replace("$5$built$in", "$6$salt$bench/&"))
         self.assertEqual(new.stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.root / "etc/shadow").read_text(), SHADOW)
-        self.assertEqual([c.split()[0] for c in self.calls()], ["umount", "mkpasswd", "mount"])
+        self.assertEqual([c.split()[0] for c in self.calls()], ["mkpasswd", "mount"])
         self.assertNotIn("bench", "\n".join(self.calls()))  # never on a command line
 
     def test_no_password_restores_builtin(self):
         for text in ("", "LG_ROOT_PASSWORD=\n"):
             self.site(text)
             self.assertEqual(self.run_script("lg-rootpw").returncode, 0)
-        self.assertEqual([c.split()[0] for c in self.calls()], ["umount", "umount"])
+        self.assertEqual(self.calls(), [])
+
+    def overridden(self, umount_rc=0):
+        """An override from an earlier run is mounted; umount works or fails."""
+        (self.root / "proc/mounts").write_text("tmpfs /etc/shadow tmpfs rw 0 0\n")
+        self.stub("umount", STUB + ("exit 1\n" if umount_rc else ': > "$LG_ROOT/proc/mounts"\n'))
+
+    def test_removing_the_key_unmounts(self):
+        self.overridden()
+        self.assertEqual(self.run_script("lg-rootpw").returncode, 0)
+        self.assertEqual([c.split()[0] for c in self.calls()], ["umount"])
+
+    def test_rerun_replaces_the_mount(self):
+        self.overridden()
+        self.site("LG_ROOT_PASSWORD=bench\n")
+        self.assertEqual(self.run_script("lg-rootpw").returncode, 0)
+        self.assertEqual([c.split()[0] for c in self.calls()], ["mkpasswd", "umount", "mount"])
+
+    def test_failed_unmount_does_not_stack(self):
+        self.overridden(umount_rc=1)
+        self.site("LG_ROOT_PASSWORD=bench\n")
+        self.assertNotEqual(self.run_script("lg-rootpw").returncode, 0)
+        self.assertFalse([c for c in self.calls() if c.startswith("mount")])
+
+    def test_failed_hash_keeps_active_override(self):
+        self.overridden()
+        self.site("LG_ROOT_PASSWORD=bench\n")
+        self.stub("mkpasswd", "#!/bin/sh\nexit 1\n")
+        self.assertNotEqual(self.run_script("lg-rootpw").returncode, 0)
+        self.assertEqual(self.calls(), [])
+
+    def test_password_is_taken_literally(self):
+        self.stub("mkpasswd", '#!/bin/sh\ncat > "$LG_ROOT/typed"; echo \'$6$s$h\'\n')
+        odd = ["a b", "a&b;c", "$HOME", "$$x", "x(y", "it's", 'q"q', "back\\slash", "#x=y", "`id`", "*"]
+        cases = [(v, v) for v in odd] + [(f"'{v}'", v) for v in odd] + [
+            ('"a b"', "a b"), ("crlf\r", "crlf"), ("old\nLG_ROOT_PASSWORD=new", "new")]
+        for raw, want in cases:
+            with self.subTest(raw=raw):
+                self.site(f"LG_COORDINATOR=c:1\nLG_ROOT_PASSWORD={raw}\n")
+                r = self.run_script("lg-rootpw")
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+                self.assertEqual((self.root / "typed").read_text(), want + "\n")
+                self.assertIn("c:1", self.issue())
+
+    def test_nothing_runs_site_env_as_shell(self):
+        files = [p for p in LG.iterdir() if p.is_file()] + [OVL.parents[3] / "ci/device_test.py"]
+        for p in files:
+            self.assertNotRegex(p.read_text(), r"(?m)(^|[;&]\s*)(\.|source)\s+\S*site\.env", p.name)
 
     def test_hash_failure_keeps_builtin(self):
         self.site("LG_ROOT_PASSWORD=bench\n")
