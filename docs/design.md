@@ -113,16 +113,20 @@ Measure on hardware with `systemd-analyze` plus a coordinator timestamp.
   at `/usr/bin/openFPGALoader`.
   - The udev rule keeps `ftdi_sio` off Digilent interface 0; libftdi detaches it anyway, and
     the UART interfaces keep their tty nodes.
-  - The Pi runs no hw_server, so the probe never has an owner conflict.
+  - The Pi runs no hw_server. The only possible owner conflict is `lg-xvc@` (below): while it
+    runs it holds the probe, so stop it before using `OpenFPGALoaderDriver` on the same probe.
 - **xsdb-only flows** (PS init, ELF/DDR loads, DCC, MicroBlaze kernel):
   - xsdb has no armv7 build, so it runs on an x86 helper host and reaches the Pi's cable over XVC.
     `lg-xvc@<probe-serial>.service` runs `openFPGALoader --xvc --port 2542`.
   - The port has no authentication: anyone on the lab network can drive the JTAG chain while
     the service runs.
-  - To start it whenever the probe is plugged in, put a rule in `/data/etc/labgrid/<board>.rules`:
+  - The service exits when the probe is unplugged or a transfer fails, and systemd retries every
+    2 to 30 s until the probe is back. Two probes need different ports, but `XVC_PORT` in
+    `/etc/labgrid/xvc.env` applies to all of them: only one probe per Pi is supported.
+  - To start it at boot and when the probe is plugged in, put a rule in `/data/etc/labgrid/<board>.rules`:
 
     ```
-    ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{serial}=="<probe-serial>", \
+    ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{serial}=="<probe-serial>", \
       TAG+="systemd", ENV{SYSTEMD_WANTS}+="lg-xvc@<probe-serial>.service"
     ```
 
