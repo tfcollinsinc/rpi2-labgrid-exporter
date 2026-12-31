@@ -1,0 +1,8 @@
+
+  labgrid OS  -  Raspberry Pi labgrid exporter
+
+  Hostname     \n
+  IP address   \4{enu1u1}
+  Version      \S{IMAGE_VERSION}
+  Web UI       http://\4{enu1u1}/
+  SSH          ssh root@\4{enu1u1}  (key only)

@@ -1,10 +1,10 @@
 [Unit]
-Description=Apply per-site/per-DUT settings from /data (hostname, udev, network, ssh keys)
+Description=Apply per-site/per-DUT settings from /data (hostname, console password, udev, network, ssh keys)
 DefaultDependencies=no
 After=data.mount boot-firmware.mount systemd-udevd.service
 Requires=data.mount
-Before=network-pre.target sshd.service labgrid-exporter.target
-Wants=network-pre.target
+Before=network-pre.target getty-pre.target sshd.service labgrid-exporter.target
+Wants=network-pre.target getty-pre.target
 
 [Service]
 Type=oneshot

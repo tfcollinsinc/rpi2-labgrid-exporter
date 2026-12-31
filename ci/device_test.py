@@ -75,7 +75,8 @@ try: print(urllib.request.urlopen("http://127.0.0.1" + sys.argv[1], timeout=20).
 except Exception as e: print(getattr(e, "code", type(e).__name__))' "$p")
   [ "$code" = 200 ]; c "web:$p" $? "GET $p -> $code"
 done
-. /etc/labgrid/site.env 2>/dev/null
+# not sourced: an odd password would abort the checks and trigger a rollback
+LG_COORDINATOR=$(sed -n 's/^LG_COORDINATOR=//p' /etc/labgrid/site.env 2>/dev/null | tr -d '"' | tr -d "'")
 n=0; bad=
 for y in /var/lib/labgrid/*.yaml; do
   [ -e "$y" ] || continue; b=$(basename "$y" .yaml); n=$((n+1))
@@ -106,6 +107,7 @@ case "$o" in *" good") r=0 ;; *) r=1 ;; esac; c rollback-slot $r "other slot: $o
 bad=; for m in dm_verity ftdi_sio cp210x pl2303 usb_storage sg; do modprobe -n -q $m || bad="$bad $m"; done
 [ -z "$bad" ]; c modules $? "${bad:+cannot load:$bad}${bad:-dm_verity ftdi_sio cp210x pl2303 usb_storage sg loadable}"
 [ -x /usr/libexec/lg/lg-busy ] && { /usr/libexec/lg/lg-busy >/dev/null; [ $? -le 1 ]; }; c busy-hook $? "lg-busy runs"
+systemctl is-active -q getty@tty1; c console $? "HDMI login prompt (getty@tty1)"
 """
 
 LOGS = {

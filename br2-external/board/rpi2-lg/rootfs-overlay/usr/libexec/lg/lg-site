@@ -14,7 +14,9 @@ if [ -d "$SEED" ]; then
 fi
 [ -f $D/etc/labgrid/site.env ] || : > $D/etc/labgrid/site.env
 chmod 0600 $D/etc/labgrid/*.env 2>/dev/null
-. $D/etc/labgrid/site.env
+. /usr/libexec/lg/site-env.sh
+LG_HOSTNAME=$(site_env LG_HOSTNAME)
+LOKI_HOST=$(site_env LOKI_HOST)
 
 # 2. hostname: seed value, else rpi-lg-<last 3 MAC bytes>
 if [ -n "${LG_HOSTNAME:-}" ]; then
@@ -32,6 +34,9 @@ echo "$H" > /run/lg-hostname
 # 3. ssh host keys + extra authorized keys on /data
 [ -f $D/ssh/ssh_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N '' -f $D/ssh/ssh_host_ed25519_key
 [ -f $D/etc/labgrid/authorized_keys ] && install -m 0600 $D/etc/labgrid/authorized_keys /run/lg-authorized_keys
+
+# console password (LG_ROOT_PASSWORD); must never hold up ssh or the exporters
+/usr/libexec/lg/lg-rootpw || :
 
 # 4. per-DUT udev rules (stable /dev/lg/* names) and DUT-side network
 mkdir -p /run/udev/rules.d /run/systemd/network
@@ -55,4 +60,7 @@ for f in $D/var/lib/labgrid/*.yaml; do
 	[ -f "$f" ] || continue
 	systemctl start --no-block "labgrid-exporter@$(basename "$f" .yaml).service"
 done
+
+# 7. site lines of the console status screen (HDMI and serial)
+/usr/libexec/lg/lg-issue || :
 exit 0
