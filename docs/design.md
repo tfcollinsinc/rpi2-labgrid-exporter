@@ -115,12 +115,25 @@ Measure on hardware with `systemd-analyze` plus a coordinator timestamp.
     the UART interfaces keep their tty nodes.
   - The Pi runs no hw_server, so the probe never has an owner conflict.
 - **xsdb-only flows** (PS init, ELF/DDR loads, DCC, MicroBlaze kernel):
-  - `lg-xvc@<probe-serial>.service` runs `openFPGALoader --xvc --port 2542` on demand.
-  - The x86 runner's xsdb or hw_server connects with `connect -xvc-url TCP:<pi>:2542`.
-  - Still needed: an adi-lg resource/driver pair (`XVCServer` / `XVCDriver`, start/stop the
-    unit over ssh) and `XilinxJTAGDriver` support for an XVC URL in place of a local cable.
-    This has to be validated on tron (ZynqMP mini-SPL) and nemo (ps7_init) before any such
-    place moves to a Pi.
+  - xsdb has no armv7 build, so it runs on an x86 helper host and reaches the Pi's cable over XVC.
+    `lg-xvc@<probe-serial>.service` runs `openFPGALoader --xvc --port 2542`.
+  - The port has no authentication: anyone on the lab network can drive the JTAG chain while
+    the service runs.
+  - To start it whenever the probe is plugged in, put a rule in `/data/etc/labgrid/<board>.rules`:
+
+    ```
+    ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{serial}=="<probe-serial>", \
+      TAG+="systemd", ENV{SYSTEMD_WANTS}+="lg-xvc@<probe-serial>.service"
+    ```
+
+  - adi-lg runs xsdb and power commands on `extra.proxy`. Set `LG_PROXY_ADDRESS=<helper host>` in
+    `/data/etc/labgrid/<board>.env` to send those to the helper; the console stays on the Pi.
+    The helper needs adi-lg with its power credentials, xsdb and the boot files.
+  - `XilinxVivadoTool.xsdb_path` names a wrapper on the helper. It starts a private `hw_server`
+    with `-e "set auto-open-servers xilinx-xvc:<pi>:2542"` and points the script's `connect` at it.
+  - The board YAML is a Jinja template with line statements: comments must start with `##`.
+  - Validated on ADRV9361-Z7035 (Zynq-7000: bitstream, ps7_init, U-Boot download). ZynqMP is not
+    validated yet.
 
 ## 5. Per-DUT config, enrollment, and the web UI deployment flow
 
